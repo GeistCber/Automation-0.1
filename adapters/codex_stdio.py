@@ -7,6 +7,8 @@ import tempfile
 import threading
 import time
 
+from .intake import ANSWER_SCHEMA, QUESTION
+
 
 class ServerError(RuntimeError):
     def __init__(self, message, code=None):
@@ -36,6 +38,7 @@ class Codex:
         self.inbox = queue.Queue()
         self.events = []
         self.counter = 0
+        self.binding = None
         try:
             self.server = subprocess.Popen(
                 [exe, "app-server", "--listen", "stdio://"], cwd=self.directory.name,
@@ -106,6 +109,8 @@ class Codex:
         return remaining(self.call("account/rateLimits/read", {}))
 
     def bind(self):
+        if self.binding is not None:
+            return self.binding
         self.events.clear()
         # Use the signed-in server's advertised default for this thread only.
         models = self.call("model/list", {})["data"]
@@ -126,8 +131,19 @@ class Codex:
                 or reply.get("model") != defaults[0]):
             raise ServerError("没有得到独立临时会话")
         self.tid = thread["id"]
-        return {"thread": self.tid, "server_pid": self.server.pid, "model": reply.get("model"),
-                "ephemeral": True, "transport": "stdio"}
+        self.binding = {"thread": self.tid, "server_pid": self.server.pid, "model": reply.get("model"),
+                        "adapter": self.name, "ephemeral": True, "transport": "stdio"}
+        return self.binding
+
+    def read_memory(self, view):
+        self.bind()
+        request = {"prompt": QUESTION + "\n" + json.dumps(view, ensure_ascii=False), "schema": ANSWER_SCHEMA}
+        answer, evidence = self.execute(request, lambda _: None)
+        self.read_turn = evidence["turn"]
+        return answer
+
+    def request_id(self):
+        return self.read_turn
 
     def execute(self, request, started):
         self.events.clear()

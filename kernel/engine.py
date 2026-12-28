@@ -1,6 +1,7 @@
 """A single wake, one owner and one report at most. No polling daemon or implicit retries."""
 import hashlib
 import os
+from contextlib import nullcontext
 
 from .memory import encode, stamp, uid
 
@@ -113,9 +114,12 @@ class Engine:
             return "quota_unconfirmed"
         return "quota_low" if remaining <= s["reserve"] else None
 
-    def wake(self, job, adapter):
+    def wake(self, job, adapter, transfer=None):
         mem = self.mem
         with mem.edit() as s:
+            if transfer:
+                from .transfer import confirm_transfer
+                confirm_transfer(mem, s, adapter.name, transfer)
             if s["mode"] != "enabled":
                 if s["mode"] == "preview":
                     return "preview"
@@ -126,13 +130,15 @@ class Engine:
             if not current(s):
                 return self.gate("all_accepted")
             plan, reserve, batch = s["plan"], s["reserve"], current(s)
-            if plan["effect"] != "review_report" or plan["adapter"] != adapter.name:
+            if plan["effect"] != "review_report" or (not transfer and plan["adapter"] != adapter.name):
                 raise ValueError("宿主或产物类型与绑定不一致")
             if self.gate(plan["flag"]) != plan["action"]:
                 raise ValueError("派发规则不匹配")
             attempt = uid()
             s["active"] = {"id": attempt, "batch": batch["id"], "pid": os.getpid(),
                            "phase": self.life["initial"]}
+            if transfer:
+                s["active"]["scope"] = "one_batch"
             self.step(s, "claim_confirmed", {"input_revision": plan["input_revision"]})
         stage = "untrusted_snapshot"
         try:
@@ -140,7 +146,7 @@ class Engine:
                 raise ValueError("输入指纹变化")
             request = job.request(batch, attempt)
             stage = "unbound"
-            with adapter() as host:
+            with (nullcontext(adapter) if transfer else adapter()) as host:
                 try:
                     before = host.quota() if reserve is not None else None
                 except Exception:
@@ -151,6 +157,9 @@ class Engine:
                     if reason or s["mode"] != "enabled":
                         return self.release(s, reason or "manual_hold")
                 binding = host.bind()
+                if transfer and (binding["thread"] != transfer["session"]
+                                 or binding.get("adapter") != transfer["executor"]):
+                    raise ValueError("接手会话在恢复时发生变化")
                 with mem.edit() as s:
                     self.owner(s, attempt)
                     if s["mode"] != "enabled":
@@ -228,5 +237,7 @@ class Engine:
             s["done"] += 1
             if s["mode"] == "enabled":
                 s["reason"] = "ready" if current(s) else "all_accepted"
+                if current(s) and a.get("scope") == "one_batch":
+                    hold(self.mem, s, "manual_hold")
             if s["reserve"] is None:
                 s["active"] = None

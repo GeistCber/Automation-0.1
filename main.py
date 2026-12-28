@@ -20,11 +20,18 @@ def engine(mem):
 def main():
     parser = argparse.ArgumentParser(description="一次唤醒只核校一批。默认离线演示。")
     parser.add_argument("action", nargs="?", default="demo", choices=[
-        "demo", "init", "status", "audit", "enable", "run", "stop", "resume", "history", "results", "reconcile"])
+        "demo", "init", "status", "audit", "enable", "run", "stop", "resume", "history", "results", "reconcile",
+        "handoff"])
+    host_choice = parser.add_mutually_exclusive_group()
+    host_choice.add_argument("--agy", type=Path, help="反重力 CLI 可执行文件路径，仅用于 handoff")
+    host_choice.add_argument("--codex", action="store_true", help="明确选用全新的 Codex 会话接手")
+    parser.add_argument("--resume-one", action="store_true", help="接手核对通过后在同一会话执行一批")
     parser.add_argument("--home", type=Path, help="独立实例目录，须含副本子目录“哲学著作首版中译”")
     parser.add_argument("--reserve", type=int, choices=range(101), metavar="0..100", help="仅初始化时可设")
     parser.add_argument("--confirm-exited", metavar="ATTEMPT", help="已确认旧进程结束的未结编号")
     args = parser.parse_args()
+    if args.action != "handoff" and (args.agy or args.codex or args.resume_one):
+        parser.error("--agy、--codex 和 --resume-one 只用于 handoff")
     if args.action == "demo":
         from verification.offline import demo
         return demo()
@@ -42,10 +49,23 @@ def main():
     init = args.action == "init"
     if init:
         plan = job.plan()
-    readonly = args.action in ("status", "history", "results", "audit")
+    readonly = (args.action in ("status", "history", "results", "audit")
+                or (args.action == "handoff" and not args.resume_one))
     with closing(Memory(db, create=init, readonly=readonly)) as mem:
         if init:
             mem.initialize(plan, args.reserve)
+        elif args.action == "handoff":
+            from adapters.antigravity_acp import Antigravity
+            from kernel.transfer import checkpoint, handoff
+            if not args.agy and not args.codex:
+                parser.error("请显式选择 --agy 路径 或 --codex")
+            checkpoint(mem)
+            with (Antigravity(args.agy) if args.agy else Codex()) as host:
+                print(json.dumps({"connected": host.bind()}, ensure_ascii=False), file=sys.stderr, flush=True)
+                if args.codex and not host.bind()["model"].lower().startswith("gpt-"):
+                    raise ValueError("此 Codex 接手入口要求服务默认模型为 GPT")
+                info = handoff(engine(mem), job, host, args.resume_one)
+                return {**info, **summary(mem.state())}
         elif args.action in ("enable", "resume", "stop", "reconcile"):
             control(mem, args.action, args.confirm_exited)
         elif args.action in ("history", "results"):
