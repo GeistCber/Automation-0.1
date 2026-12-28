@@ -1,0 +1,20 @@
+{
+  "purpose": "template_only",
+  "definition": "philosophy-translation",
+  "instance_id": null,
+  "project_root": null,
+  "executor": null,
+  "account_alias": null,
+  "credential_reference": null,
+  "transport": null,
+  "session_hint": null,
+  "selected_track": null,
+  "wake_provider": null,
+  "capabilities_verified": [],
+  "quota_observation": null,
+  "read_roots": [],
+  "write_scopes": [],
+  "tool_paths": {},
+  "activation": "preview",
+  "acknowledged_definition_revision": null
+}

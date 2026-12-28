@@ -1,0 +1,134 @@
+{
+  "protocol": "0.1",
+  "definition": "philosophy-translation",
+  "definition_revision": "2026-12-28.1",
+  "instance_id": "philosophy-library-example",
+  "provenance": "read_only_reconstruction",
+  "snapshot_date": "2026-12-28",
+  "revision": 1,
+  "control": {
+    "mode": "preview",
+    "authorization": null,
+    "host_selection": "user",
+    "active_claim": null,
+    "migrated_lease": false
+  },
+  "last_confirmed": {
+    "task_id": "descartes-meditations",
+    "last_batch_log_time": "2026-12-27T04:50:22+08:00",
+    "phase": "closed",
+    "last_merge_id": "descartes-meditations-resp-4-part2-fix-p81-2026-12-27",
+    "delivery": "incremental",
+    "proof": ["book", "ledger", "compile_record", "source", "docx", "pdf", "chapter_table", "handover", "queue"]
+  },
+  "last_attempt": {
+    "attempt_id": null,
+    "last_observed_at": "2026-12-28T16:00:08+08:00",
+    "phase": "uncertain",
+    "last_gate_decision": "launch_failed",
+    "pending_send_recorded": false,
+    "associated_task_id": null,
+    "known_outcome": "no_confirmed_new_batch",
+    "verify_before_replay": true
+  },
+  "stop": {
+    "observed": "no_model_reply",
+    "source_classification": "quota",
+    "root_cause": "unconfirmed",
+    "recorded_wait_seconds": 62100,
+    "gate_consecutive_failures": 16,
+    "gate_paused_at": "2026-12-28T16:00:06+08:00",
+    "gate_auto_pause": true,
+    "source_probe_eligible_at": "2026-12-28T16:30:06+08:00",
+    "source_probe_completed": null,
+    "observed_host_state_transfers_as_permission": false,
+    "evidence": "书目/.自动续译门控状态.json"
+  },
+  "queue_observation": {
+    "completed": 5,
+    "pending_in_order": ["descartes-meditations", "marx-engels-lenin-luxemburg", "husserl-lacan-zizek"],
+    "first_priority": 60,
+    "first_task_retries": 1,
+    "first_task_last_failure": "orphaned_lease_reclaimed",
+    "first_task_last_recorded_at": "2026-12-27T05:48:08+08:00",
+    "snapshot_queue_sha256": "3062869b0a337fc1de50a04a55a711133847d0fa9f1b1bab15935b511622ddd5"
+  },
+  "domain": {
+    "work": "笛卡尔《第一哲学沉思录》",
+    "formal": {
+      "edition": "AT VII 1904",
+      "section": "resp-4",
+      "paragraph_count": 83,
+      "paragraphs_sha256": "27d59be12da65674a478b41ed33073dafc475da44bc9679462a0d746a1eec63b",
+      "glossary_sha256": "ab6534de415d89623cc4fd421b20cc5618f895a689ab8c8e792a1022667419b8",
+      "cursor_sha256": "ea1b34e769f15194409bccfc33ead432b95b94ffdfff63cf0d5a2de8dee025a5",
+      "last_suffix": "si ejus conscii fieri nequeamus.",
+      "next_heading": "Ad ea quae Theologos morari possunt.",
+      "printed_page": 247,
+      "physical_page": 277,
+      "next_section": "obj-5"
+    },
+    "auxiliary": {
+      "edition": "巴黎 1641",
+      "volume_index_reported_through": "PA602，卷尾 PT2",
+      "candidate_id": "D054",
+      "candidate_pages": ["PA346", "PA354"],
+      "candidate_body_lines": [6, 25],
+      "coverage_basis": "volume_index_and_page_map",
+      "semantic_alignment": "not_verified",
+      "neighbor_after": "D055",
+      "out_of_scope_notes": ["PA419、424、439 的字形或行号待复核"]
+    },
+    "deep_review": {
+      "target": "resp-4 末节",
+      "status": "unknown",
+      "accepted_ranges": null,
+      "evidence_refs": []
+    }
+  },
+  "next": {
+    "authorization": "none",
+    "first_action": "reconcile_effects",
+    "when_reconciled_and_enabled": {
+      "track": "formal",
+      "task_id": "descartes-meditations",
+      "action": "review_candidate",
+      "candidate_ref": "D054",
+      "section": "resp-4",
+      "source_start_inclusive": "Ad ea quae Theologos morari possunt.",
+      "source_end_exclusive": "obj-5",
+      "printed_pages": [247, 256],
+      "physical_pages": [277, 286],
+      "protect_first_paragraphs": 83,
+      "mode": "revise",
+      "after_alignment": "fill_only_confirmed_gaps",
+      "success": "resp-4 末节核译、差量合入、增量编译且验收和交接完成",
+      "if_boundary_ambiguous": "hold_for_source_review",
+      "if_version_changed": "inspect_versions"
+    }
+  },
+  "refs": {
+    "queue": "书目/自动续译队列.json",
+    "handover": "任务交接.md",
+    "book": "笛卡尔/书稿/第一哲学沉思录/book.json",
+    "source": "笛卡尔/原著/第一哲学沉思录（AT-VII拉丁文1904标准校订本，基于1641初版与1642二版）.json",
+    "ledger": "笛卡尔/书稿/第一哲学沉思录/book-合并台账.json",
+    "compile_record": "笛卡尔/书稿/第一哲学沉思录/编译记录.json",
+    "chapter_table": "笛卡尔/书稿/第一哲学沉思录/章节表.tsv",
+    "docx": "笛卡尔/中译/第一哲学沉思录.docx",
+    "pdf": "笛卡尔/中译/第一哲学沉思录.pdf",
+    "aux_index": "GPT 暂时接手/分册/笛卡尔·第一哲学沉思录/索引.md",
+    "aux_pages": "GPT 暂时接手/分册/笛卡尔·第一哲学沉思录/页码.tsv",
+    "D054": "GPT 暂时接手/分册/笛卡尔·第一哲学沉思录/译文/D054.md"
+  },
+  "file_sha256": {
+    "book": "7255cf1c6b991df4b1e64cde18b8d89923e192f60defcf1569676e2abfda489b",
+    "source": "82fd192eabbbaf8eb28b60c80b7411ff6120d2d25ee24f85b48d0ad500ab2732",
+    "ledger": "257a5810b273889efc1f7b4f2b6ca81b58b3fd8cd00cfb6f8d988838271e77fd",
+    "compile_record": "4916a5b026d66c5b481c516931070b548db59d5147f1f8088249450c5b3f6d31",
+    "chapter_table": "008eda6cd74fe716e1315e9e38e8c2e61371ee471ba8a6c4ac7a135f14dc498e",
+    "docx": "e9295260ba4a70d2617c8f7bfac52f21e3c90111de8945e0627f4848bcb69578",
+    "pdf": "e4e731acd24bd6bc9182f142f68f3cedea72cfdbfa787c051a44db1bbe633a7b",
+    "D054": "4f8edeca8d0d52bcf96eb6b8082efad85f4b26a10fff9346d414751f48d89761"
+  }
+}

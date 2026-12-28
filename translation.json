@@ -1,0 +1,71 @@
+{
+  "profile": "philosophy-original-language",
+  "revision": "2026-12-28.1",
+  "logical_root": "project",
+  "queue": "书目/自动续译队列.json",
+  "instructions": {
+    "project": "书稿续译说明.md",
+    "formal": "工具/自动续译提示词.md",
+    "supplement": "书目/自动续译附加指令.md",
+    "auxiliary": "GPT 暂时接手/默认续译提示词.md",
+    "handover": "任务交接.md",
+    "catalog": "书目与进度.md",
+    "auxiliary_index": "GPT 暂时接手/索引.md"
+  },
+  "work_unit": {
+    "one_book_per_batch": true,
+    "one_source_edition_per_range": true,
+    "max_sections_per_run": 2,
+    "max_source_pages_per_run": 25,
+    "boundary": "complete_source_segment_with_notes",
+    "original_language_only": true,
+    "source_policy_ref": "书目/自动续译队列.json#/source_policy"
+  },
+  "tracks": {
+    "formal": {
+      "authority": ["book.json#cursor", "book.json#outline", "book-合并台账.json", "source_edges"],
+      "work": ["locate", "check_auxiliary_coverage", "align_or_translate_gaps", "validate_fragment", "merge_preview", "merge", "build", "check_delivery", "refresh_handover", "close"],
+      "result": "formal_delivery"
+    },
+    "auxiliary": {
+      "authority": ["batch_files", "volume_index", "page_map", "auxiliary_index"],
+      "work": ["locate_auxiliary_edge", "reconcile_indexes", "translate_or_revise_authorized_range", "save_batch", "refresh_indexes", "lookup_by_section_and_page", "close"],
+      "result": "auxiliary_handover",
+      "may_advance_formal": false
+    },
+    "deep_review": {
+      "authority": ["reviewed_ranges", "rule_versions", "evidence_refs", "unresolved"],
+      "work": ["locate", "compare_originals", "record_evidence_and_gaps", "close"],
+      "result": "review_report",
+      "may_advance_formal": false
+    }
+  },
+  "formal_checks": {
+    "before_merge": ["source_edges", "edition_alignment", "manual_edits", "segment_coverage", "notes", "terms", "markup", "semantic_review", "expected_base", "dry_run"],
+    "allowed_body_tags": ["m", "i", "fn", "br"],
+    "incremental_delivery": ["DOCX", "PDF", "章节表.tsv", "编译记录.json", "handover_updates"],
+    "whole_volume_additional": ["EPUB3", "toc_links", "footnote_roundtrip", "catalog_epub_link"],
+    "review_rules_ref": "书稿续译说明.md#审校补充规则（C01–C04）"
+  },
+  "auxiliary_checks": ["batch_file", "volume_index", "page_map", "auxiliary_index", "readback_by_section", "readback_by_page", "unresolved_and_next_anchor"],
+  "antigravity_reference": {
+    "trigger": "daily-philosophy-translation",
+    "gate": "工具/自动续译门控启动.py",
+    "configuration": "书目/自动续译配置.json",
+    "state_observation": "书目/.自动续译门控状态.json",
+    "schedule_logic": "工具/每日任务调度.py",
+    "manual_pause_marker": "书目/自动续译.暂停",
+    "gate_session_policy": {
+      "response_grace_seconds": 150,
+      "idle_grace_seconds": 90,
+      "stall_seconds": 2400,
+      "user_quiet_minutes_in_config": 5,
+      "user_quiet_minutes_in_prompt": 20,
+      "rotate_after_launches": 8,
+      "rotate_after_transcript_mib": 6,
+      "agentapi_timeout_seconds": 90
+    },
+    "existing_claim_owner": "harness_via_project_scheduler",
+    "schedule_wake_does_not_claim": true
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "folders": [{"path": "."}],
+  "launch": {
+    "version": "0.2.0",
+    "configurations": [
+      {
+        "name": "Automation 0.1 · 离线演示",
+        "type": "debugpy",
+        "request": "launch",
+        "program": "${workspaceFolder}/main.py",
+        "pythonArgs": ["-X", "frozen_modules=off"],
+        "cwd": "${workspaceFolder}",
+        "console": "integratedTerminal",
+        "env": {"PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1"}
+      }
+    ]
+  },
+  "tasks": {
+    "version": "2.0.0",
+    "tasks": [
+      {
+        "label": "Automation · 离线验证",
+        "type": "process",
+        "command": "python",
+        "args": ["-B", "-X", "utf8", "-m", "unittest", "discover", "-s", "verification", "-v"],
+        "options": {"cwd": "${workspaceFolder}"},
+        "group": {"kind": "test", "isDefault": true},
+        "problemMatcher": []
+      }
+    ]
+  }
+}

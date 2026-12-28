@@ -1,0 +1,73 @@
+{
+  "protocol": "0.1",
+  "definition": "philosophy-translation",
+  "revision": "2026-12-28.1",
+  "purpose": "按指定原语底本逐批译校，保留正式稿、辅助稿和深校各自的进度",
+  "profile": "translation.json",
+  "example_checkpoint": "checkpoint.json",
+  "default_activation": "preview_only",
+  "executor_selection": "user",
+  "wake": {
+    "kind": "interval",
+    "seconds": 60,
+    "timezone": "Asia/Shanghai",
+    "per_wake_max_batches": 1,
+    "if_busy": "skip",
+    "missed_wakes_proposal": "coalesce"
+  },
+  "current_project_policy": {
+    "selection": "pending_lowest_priority_number_then_queue_order",
+    "allow_multiple_batches_per_day": true,
+    "lease_minutes": 90,
+    "max_retries_per_task": 3,
+    "daily_launch_limit": 48,
+    "cooldown_seconds": 45,
+    "no_response_backoff_minutes": [15, 30, 30, 30, 30],
+    "error_backoff_minutes": [2, 5, 10, 20, 30],
+    "sleep_after_consecutive_failures": 8,
+    "auto_probe_after_minutes": 30
+  },
+  "quota_policy_proposal": {
+    "reserve_percent": null,
+    "freshness_seconds": null,
+    "scope": "applicable_windows_of_bound_account_and_model",
+    "check_at": ["before_dispatch", "after_checkpoint"],
+    "when_unavailable": "hold_if_reserve_required",
+    "when_low": "finish_safe_unit_then_hold",
+    "on_account_change": "invalidate_observation",
+    "allow_automatic_provider_change": false
+  },
+  "protocol_rules": {
+    "transitions": "lifecycle.json",
+    "controls": ["preview", "enable", "pause", "resume", "cancel", "export", "import", "correct"],
+    "control_values": ["preview", "enabled", "paused", "cancelled"],
+    "batch_phases": ["ready", "claimed", "running", "candidate", "verified", "applied", "delivered", "closed", "uncertain"],
+    "event_fields": ["event_id", "instance_id", "seq", "at", "actor", "kind", "expected_revision", "task_id", "batch_id", "attempt_id", "evidence_refs", "data"],
+    "receipt_fields": ["effect_id", "batch_id", "input_revision", "result_revision", "kind", "evidence_refs", "verified_at"],
+    "dispatch_checks": [
+      ["cancelled", "stop"],
+      ["manual_hold", "wait_for_user"],
+      ["deadline_reached", "no_new_work"],
+      ["untrusted_snapshot", "inspect_versions"],
+      ["unknown_outcome", "reconcile_effects"],
+      ["busy", "skip"],
+      ["unbound", "bind_locally"],
+      ["auto_wait", "wait_until_probe"],
+      ["quota_unconfirmed", "refresh_or_hold"],
+      ["quota_low", "wait_for_quota"],
+      ["daily_cap", "wait_next_day"],
+      ["cooldown", "wait_until_due"],
+      ["role_disallowed", "hold_for_scope"],
+      ["pending_delivery", "finish_delivery"],
+      ["pending_indexes", "repair_indexes"],
+      ["pending_close", "close_existing_batch"],
+      ["all_accepted", "finish"],
+      ["no_eligible_work", "report_blockers"],
+      ["candidate_found", "review_candidate"],
+      ["confirmed_gap", "work_on_gap"]
+    ],
+    "no_match": "inspect_evidence",
+    "dispatch_requires": ["enabled", "matching_binding", "permitted_action", "inputs_verified", "fresh_control_revision"],
+    "effect_requires": ["permitted_write", "deadline_valid", "expected_base_matches", "no_existing_receipt", "required_checks_passed"]
+  }
+}

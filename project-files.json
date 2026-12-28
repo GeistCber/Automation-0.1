@@ -1,0 +1,38 @@
+{
+  "base": "project_root",
+  "hash_kind": "sha256_file_bytes",
+  "note": "本表记录原项目的参考版本。复制到另一台电脑时按角色核对；没有复制这些文件，也不会执行文件中的命令。",
+  "rules": {
+    "AGENTS.md": "6165802d84f29fa22cb1fe42ea56e7db4d2282b49e1b77b1d6ef94f17c815fee",
+    "书稿续译说明.md": "7413fb253612d15f0c917cc5a273a20d8e4a1e419e4288bf98dd42ed1c4063f9",
+    "工具/自动续译提示词.md": "b35c635e1626850e9be4aa9b6a5b7d196680a41381a9cbf6016ba40a86db8e9b",
+    "书目/自动续译附加指令.md": "1945549aca0b28d0af8d99de4eeb70a4c941d481d775821430bf39bd8f571f7c",
+    "GPT 暂时接手/默认续译提示词.md": "791efdede51ce6005408d4b659e73c46973cbaf930691ec45dcaeaebac6a8bee"
+  },
+  "reference_implementation": {
+    "工具/自动续译门控启动.py": "3c671dcbf59bc6e36475c6ff56c85696707575c807ba051754dc6a8df612bec9",
+    "工具/每日任务调度.py": "88ec720228065cfd25ec913cafe63860c6a310f4d77872a0cb8ff9eee6818d40",
+    "书目/自动续译配置.json": "c975f96ac0689b00bd45f6173a844dc329ac720df3fe9d596e27f883fc71dc5e"
+  },
+  "domain_tools": {
+    "工具/合并译文片段.py": "061e6da13c60de8eaf329a00098805e0ededae8662a442da20664e8d913cc6ed",
+    "工具/获取公版原文.py": "8798fa1b892eccfdae01366099f4e1ca6d4a35c4aedfde03de5173afb04f8280",
+    "工具/编译书稿.py": "ea337c0e8a73dc06748668e0d338af6e32d2132ccd55c8354103002c1cd6e4e6",
+    "工具/更新目录与导出.py": "94b80896cdc978a87916d639348a5d21caa4602f7e2938766bd3103b5c7a27b9",
+    "工具/编译EPUB.py": "9dd10adaabba352789d28d82e9a9ea76a836971fc845e610a35654ed5c4a594d"
+  },
+  "snapshot_indexes": {
+    "任务交接.md": "50224654f01d1df1ef11a96481bbde5e892a53590d0ed3367d95470cea53de32",
+    "书目与进度.md": "bb0fffa121e54868578d67241d8f9b60114cc99651387b3b885df641f48e3858",
+    "书目/笛卡尔底本.md": "a522df5f99b05c936cc56235e657e2443a32fe6f1620ed2486b61b31f04fdca7",
+    "GPT 暂时接手/索引.md": "b2179c38a18f1e788ac52978c0c3f7f5926c945fbfdc2d7444c86da3692984ff",
+    "GPT 暂时接手/分册/笛卡尔·第一哲学沉思录/索引.md": "d2a572faca029b5c96eb6ae766181139de6e95ccdb1d1c7ad7c8944becfefdb3",
+    "GPT 暂时接手/分册/笛卡尔·第一哲学沉思录/页码.tsv": "c0d15e7d4c59438b0ea49f11874eb3b04bd73fdfa9b87c33e55b9d210bff3bcf"
+  },
+  "do_not_restore_as_live_state": [
+    "书目/.自动续译门控状态.json",
+    "书目/.自动续译门控.lock",
+    "书目/.自动续译队列.lock",
+    "旧会话的运行日志、凭据、额度缓存和未重新核对的租约"
+  ]
+}

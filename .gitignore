@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+*.sqlite3*
+*.db
+*.db-*
+.venv/
+.env
+*.log
+哲学著作首版中译/

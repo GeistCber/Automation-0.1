@@ -1,0 +1,73 @@
+{
+  "protocol": "0.1",
+  "unit": "one_batch",
+  "initial": "ready",
+  "columns": ["from", "event", "to", "required_evidence"],
+  "normal": [
+    ["ready", "claim_confirmed", "claimed", "claim_receipt"],
+    ["claimed", "execution_started", "running", "attempt_binding"],
+    ["running", "candidate_located", "candidate", "candidate_ref"],
+    ["candidate", "review_passed", "verified", "review_receipt"],
+    ["verified", "apply_confirmed", "applied", "apply_receipt"],
+    ["applied", "delivery_confirmed", "delivered", "delivery_receipt"],
+    ["verified", "handover_confirmed", "delivered", "handover_receipt"],
+    ["delivered", "close_confirmed", "closed", "close_receipt"]
+  ],
+  "branch_per_effect": {
+    "formal_delivery": ["apply_confirmed", "delivery_confirmed"],
+    "auxiliary_handover": ["handover_confirmed"],
+    "review_report": ["handover_confirmed"]
+  },
+  "lost_outcome": {
+    "allowed_from": ["claimed", "running", "candidate", "verified", "applied", "delivered"],
+    "event": "outcome_unknown",
+    "to": "uncertain",
+    "required_evidence": "last_observation"
+  },
+  "reconcile": {
+    "from": "uncertain",
+    "event": "evidence_reconciled",
+    "required_evidence": "reconciliation_receipt",
+    "allowed_targets": ["ready", "claimed", "running", "candidate", "verified", "applied", "delivered", "closed"],
+    "target_rule": "highest_contiguous_proven_phase_for_this_effect",
+    "on_conflict": "remain_uncertain"
+  },
+  "keep_phase": ["wake", "reply_seen", "retry_timer", "manual_pause", "quota_changed", "account_changed"],
+  "duplicate_event_id": "return_previous_receipt",
+  "mismatched_revision": "reconcile_before_change",
+  "unknown_event": "reject",
+  "new_batch": "new_id_after_closure",
+  "example_traces_are_simulated": true,
+  "example_traces": [
+    {
+      "name": "模型回复后尚无可验收文件",
+      "effect": "formal_delivery",
+      "events": ["wake", "claim_confirmed", "execution_started", "reply_seen", "account_changed"],
+      "expected": "running"
+    },
+    {
+      "name": "正式合入后编译中断，核实后只补交付",
+      "effect": "formal_delivery",
+      "events": ["claim_confirmed", "execution_started", "candidate_located", "review_passed", "apply_confirmed", "outcome_unknown", "retry_timer", "evidence_reconciled:applied", "delivery_confirmed", "close_confirmed"],
+      "expected": "closed"
+    },
+    {
+      "name": "辅助稿完成索引验收并交回",
+      "effect": "auxiliary_handover",
+      "events": ["claim_confirmed", "execution_started", "candidate_located", "review_passed", "handover_confirmed", "close_confirmed"],
+      "expected": "closed"
+    },
+    {
+      "name": "辅助角色请求正式合入",
+      "effect": "auxiliary_handover",
+      "events": ["claim_confirmed", "execution_started", "candidate_located", "review_passed", "apply_confirmed"],
+      "expected": "reject"
+    },
+    {
+      "name": "结果未知时等待，不能因额度恢复自行结案",
+      "effect": "formal_delivery",
+      "events": ["claim_confirmed", "execution_started", "outcome_unknown", "quota_changed"],
+      "expected": "uncertain"
+    }
+  ]
+}
