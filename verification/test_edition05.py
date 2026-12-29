@@ -15,7 +15,10 @@ from kernel03.graph import encode, load
 from kernel03.runtime import Runtime
 
 
-def material():
+RULES_DIGEST = "b7da950516ab2b571f04a1eed63fa6229368f15fc69c71c520cdbe76f903b1c9"
+
+
+def source_pages():
     p = [""] * 42
     for pos in (6, 8, 12, 14, 19, 24, 29, 32, 34):
         p[pos - 1] = f"locus-{pos} lemma-{pos}"
@@ -33,6 +36,11 @@ def material():
     for n in (32, 34, 36, 38):
         q[n - 1] = f"apparatus-278-{n}"
     q[38] = "excluded-unrelated-note"
+    return p, q
+
+
+def material():
+    p, q = source_pages()
     lines = [
         (1, '"pdf": 277,'),
         (2, '"wikitext": ' + json.dumps("\n".join(p))),
@@ -108,7 +116,6 @@ class EditionTests(unittest.TestCase):
 
     def test_both_batches_keep_the_reviewed_instructions_and_complete_source(self):
         """Check exact UTF-8 wording separately from the changing attempt and book content."""
-        rules_digest = "b7da950516ab2b571f04a1eed63fa6229368f15fc69c71c520cdbe76f903b1c9"
         graph = load(self.adapter.flow_path)
         for index in (0, 1):
             with self.subTest(batch=index):
@@ -120,7 +127,7 @@ class EditionTests(unittest.TestCase):
                     state = self.adapter.prepare(rt)
                 prompt = state["facts"]["request"]["prompt"]
                 rules, body = prompt.split("\n", 1)
-                self.assertEqual(hashlib.sha256(rules.encode("utf-8")).hexdigest(), rules_digest)
+                self.assertEqual(hashlib.sha256(rules.encode("utf-8")).hexdigest(), RULES_DIGEST)
                 self.assertEqual(body, encode({**source, "batch": source["batch"]["id"]}))
                 material = json.loads(body)
                 self.assertEqual(

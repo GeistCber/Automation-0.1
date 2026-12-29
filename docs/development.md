@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 命令行参数、退出码、JSON 输出 | [参数校验](../automation/arguments.py) → [路由](../automation/cli.py) → [命令实现](../automation/commands.py) | `test_cli_contract` |
 | 盘点、差额和本地执行者 | [盘点适配器](../jobs/inventory/adapter.py)和[隔离进程](../jobs/inventory/worker.py) | `test_business05` |
-| 版次、译校和副本合入 | [译校目录](../jobs/edition)内的材料解析、快照校验、对照及合入。旧核校任务使用[双语核校规则](../jobs/translation.py) | `test_edition05`、`test_edition_isolation` |
+| 版次、译校和副本合入 | [译校目录](../jobs/edition)内的材料解析、快照校验、对照及合入。旧核校任务使用[双语核校规则](../jobs/translation.py) | `test_edition05`、`test_edition_isolation`、`test_edition_restart05` |
 | 增加可选业务和流程 | [业务注册表](../jobs/registry.py)、[定义样例](../extensions/business05)、[定义校验](../pull05/plan.py) | `test_plan05` |
 | 事件落库、会话占用、领取与暂停 | [事件收件箱](../pull05/events.py)、[占用记录](../pull05/occupancy.py)、[领取与状态转换](../pull05/broker.py) | `test_events05`、`test_broker05` |
 | 调度和通知 | [调度器](../pull05/scheduler.py) → [派发](../pull05/dispatch.py) → [宿主投递](../pull05/delivery.py)。[消息模板](../pull05/messages.py)只生成文本 | `test_scheduler05`、`test_bridge05`、`test_native_proof05` |
@@ -31,9 +31,12 @@
 uvx ruff@0.14.10 format --check .
 uvx ruff@0.14.10 check .
 python -B -X utf8 -m unittest verification.test_cli_contract verification.test_edition_isolation
+python -B -X utf8 -m unittest -v verification.test_edition_restart05
 python -B -X utf8 -m unittest verification.test_broker05 verification.test_scheduler05
 python -B -X utf8 -m unittest discover -s verification
 ```
+
+[两批译校接续测试](../verification/test_edition_restart05.py)在临时目录生成合成书稿、独立对照稿和历史回执。每批先用 `automation05.py` 领取，进程退出后分别用 `python -m automation` 确认和提交。用例覆盖正常结案、首批已收存后暂停、第二批核校中暂停、显式恢复和重复提交。宿主记录、译文和人工决定均为模拟数据。
 
 可按模块、测试类、单个用例选择验证范围。单测覆盖规则和异常分支，接口测试检查命令、事务与依赖方向，集成演练使用临时库和模拟执行者。真实跨宿主投递需独立验收，详见[原生队列](native-queue05.md)。
 
