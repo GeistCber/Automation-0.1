@@ -158,8 +158,10 @@ class Antigravity:
                     adapter=self.name, version=self.version)
 
     def quota(self):
-        # Never reinterpret the previous Codex account's usage as this account's balance.
-        return None
+        from .antigravity_quota import read_usage
+        if not (self.model or "").startswith("gemini-"):
+            return None
+        return read_usage(self.exe)["remaining"]
 
     def read_memory(self, view):
         body = {"type": "resource", "resource": {

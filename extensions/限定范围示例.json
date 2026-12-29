@@ -1,0 +1,13 @@
+{
+  "name": "仅核校授权行",
+  "scope": {
+    "track": "deep_review",
+    "executor": "antigravity-acp",
+    "batch.id": {"contains": "/D054/"},
+    "batch.lines": {"within": [11, 12]}
+  },
+  "rules": [
+    {"id": "核对疑点", "at": "before_commit", "when": {"answer.rows.verdict": {"any_in": ["证据不足", "疑有出入"]}}, "do": "review"},
+    {"id": "登记范围内成果", "at": "after_close", "when": {}, "do": "record"}
+  ]
+}

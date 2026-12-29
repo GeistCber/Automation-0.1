@@ -1,0 +1,20 @@
+{
+  "id":"copy-review",
+  "version":1,
+  "start":"prepare",
+  "states":{
+    "prepare":{"label":"本地整理两行材料","action":"text.prepare"},
+    "model":{"label":"独立核校","action":"codex.review"},
+    "verify":{"label":"本地核对双语引文和回执","action":"text.verify"},
+    "human":{"label":"等待人工复核","action":"human.review"},
+    "accepted":{"label":"接受副本报告","final":true},
+    "rejected":{"label":"退回副本报告","final":true}
+  },
+  "edges":[
+    {"id":"send","from":"prepare","on":"prepared","to":"model"},
+    {"id":"receive","from":"model","on":"reviewed","to":"verify"},
+    {"id":"present","from":"verify","on":"verified","to":"human"},
+    {"id":"approve","from":"human","on":"decided","if":{"decision":"approve"},"to":"accepted"},
+    {"id":"reject","from":"human","on":"decided","if":{"decision":"reject"},"to":"rejected"}
+  ]
+}

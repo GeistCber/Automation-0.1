@@ -1,0 +1,11 @@
+{
+  "api": 1,
+  "id": "codex.review",
+  "version": "1.0.0",
+  "kind": "program",
+  "effect": "model",
+  "needs": ["request"],
+  "writes": {"answer": "object", "evidence": "object"},
+  "event": "reviewed",
+  "timeout": 260
+}

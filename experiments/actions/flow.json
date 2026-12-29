@@ -1,0 +1,19 @@
+{
+  "id":"report-evidence",
+  "version":5,
+  "start":"source",
+  "states":{
+    "source":{"label":"载入候选","action":"read_report"},
+    "quotes":{"label":"核对双语引文","action":"check_quotes"},
+    "scan":{"label":"检查拉丁引文末尾符号","action":"quotes.end_marks"},
+    "human":{"label":"等待人工查看符号","wait":true},
+    "done":{"label":"核验完成","final":true}
+  },
+  "edges":[
+    {"id":"loaded","from":"source","on":"loaded","to":"quotes"},
+    {"id":"verified","from":"quotes","on":"verified","to":"scan"},
+    {"id":"flag","from":"scan","on":"marks_scanned","if":{"marks_found":true},"to":"human"},
+    {"id":"clear","from":"scan","on":"marks_scanned","if":{"marks_found":false},"to":"done"},
+    {"id":"accepted","from":"human","on":"approved","to":"done"}
+  ]
+}

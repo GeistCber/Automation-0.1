@@ -1,0 +1,16 @@
+{
+  "api": 1,
+  "id": "sample.review",
+  "version": "1.0.0",
+  "kind": "program",
+  "effect": "local",
+  "needs": [
+    "request"
+  ],
+  "writes": {
+    "answer": "object",
+    "evidence": "object"
+  },
+  "event": "reviewed",
+  "timeout": 20
+}

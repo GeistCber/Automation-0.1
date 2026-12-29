@@ -12,7 +12,8 @@ def checkpoint(mem):
 def describe(mem, s):
     receipts, events = verify_memory(mem, s)
     if (s["mode"] != "paused" or s["reason"] != "manual_hold" or s["active"] or
-            not current(s) or not receipts or events[-1]["kind"] != "manual_pause"):
+            not current(s) or not receipts or next(
+                (e["kind"] for e in reversed(events) if e["kind"] != "extension_changed"), None) != "manual_pause"):
         raise ValueError("接手需要人工暂停、有已结报告、有待办且无在途尝试")
     if s["reserve"] is not None:
         raise ValueError("尚未实现新宿主的预留额度换算，保持暂停")
@@ -40,9 +41,15 @@ def confirm_transfer(mem, s, executor, proof):
     mem.event(s, "resume", {"scope": "one_batch", "executor": executor})
 
 
-def handoff(engine, job, host, resume):
+def handoff(engine, job, host, resume, *, expected_view=None, before_resume=None):
     mem = engine.mem
     view, expected = checkpoint(mem)
+    from .rules import evaluate
+    s = mem.state()
+    if s.get("extension") and (not current(s) or evaluate(s["extension"], "before_claim", s, current(s), host.name)):
+        raise ValueError("当前批次或执行者不在扩展允许的范围内")
+    if expected_view is not None and digest(view) != expected_view:
+        raise ValueError("接手断点与本次授权不一致")
     if mem.state()["plan"] != job.plan():
         raise ValueError("副本输入与原先记忆不一致")
     answer = host.read_memory(view)
@@ -55,5 +62,7 @@ def handoff(engine, job, host, resume):
             raise ValueError("只读确认期间记忆已改变，请重新核对")
         return {"result": "read_confirmed", **proof}
 
+    if before_resume:
+        before_resume()
     result = engine.wake(job, host, transfer=proof)
     return {"result": result, **proof}

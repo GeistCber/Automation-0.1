@@ -1,0 +1,19 @@
+{
+  "id": "report-evidence",
+  "version": 4,
+  "start": "source",
+  "states": {
+    "source": {"label":"载入历史候选","action":"read_report"},
+    "quotes": {"label":"核对双语引文","action":"check_quotes"},
+    "screen": {"label":"筛查核校意见","action":"screen_notes"},
+    "trace": {"label":"定位疑点原文","action":"locate_quotes"},
+    "done": {"label":"副本核验完成","final":true}
+  },
+  "edges": [
+    {"id":"loaded","from":"source","on":"loaded","to":"quotes"},
+    {"id":"checked","from":"quotes","on":"verified","to":"screen"},
+    {"id":"flagged","from":"screen","on":"screened","if":{"disputed":true},"to":"trace"},
+    {"id":"clear","from":"screen","on":"screened","if":{"disputed":false},"to":"done"},
+    {"id":"traced","from":"trace","on":"located","to":"done"}
+  ]
+}

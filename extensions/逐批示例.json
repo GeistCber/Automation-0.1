@@ -1,0 +1,7 @@
+{
+  "name": "每批完成后暂停",
+  "scope": {},
+  "rules": [
+    {"id": "每次只做一批", "at": "after_close", "when": {}, "do": "pause"}
+  ]
+}

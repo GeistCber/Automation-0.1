@@ -1,0 +1,17 @@
+{
+  "api": 1,
+  "id": "text.verify",
+  "version": "1.0.0",
+  "kind": "program",
+  "effect": "local",
+  "needs": [
+    "source",
+    "answer",
+    "evidence"
+  ],
+  "writes": {
+    "proof": "object"
+  },
+  "event": "verified",
+  "timeout": 20
+}

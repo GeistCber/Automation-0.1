@@ -1,0 +1,9 @@
+{
+  "api": 1,
+  "id": "quotes.count_words",
+  "version": "1.0.0",
+  "effect": "pure",
+  "inputs": {"candidate.rows": ["latin"]},
+  "outputs": {"latin_counts": "list[int]"},
+  "event": "counts_ready"
+}

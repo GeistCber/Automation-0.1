@@ -1,0 +1,14 @@
+{
+  "id": "inventory",
+  "version": 1,
+  "start": "count",
+  "states": {
+    "count": {"label": "合计库存", "action": "sum"},
+    "verify": {"label": "核算", "action": "verify"},
+    "end": {"label": "已核算", "final": true}
+  },
+  "edges": [
+    {"id":"counted","from":"count","on":"counted","to":"verify"},
+    {"id":"matched","from":"verify","on":"matched","to":"end"}
+  ]
+}

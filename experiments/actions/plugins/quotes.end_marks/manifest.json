@@ -1,0 +1,9 @@
+{
+  "api": 1,
+  "id": "quotes.end_marks",
+  "version": "1.0.0",
+  "effect": "pure",
+  "inputs": {"candidate.rows": ["line", "latin"]},
+  "outputs": {"marks_found": "bool", "marks_lines": "list[int]"},
+  "event": "marks_scanned"
+}

@@ -6,4 +6,6 @@ __pycache__/
 .venv/
 .env
 *.log
+watch.json
+agy.exe
 哲学著作首版中译/

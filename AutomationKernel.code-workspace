@@ -4,11 +4,41 @@
     "version": "0.2.0",
     "configurations": [
       {
-        "name": "Automation 0.1 · 离线演示",
+        "name": "Automation 0.4 · 统一动作离线演示",
+        "type": "debugpy",
+        "request": "launch",
+        "program": "${workspaceFolder}/automation04.py",
+        "pythonArgs": ["-X", "frozen_modules=off"],
+        "cwd": "${workspaceFolder}",
+        "console": "integratedTerminal",
+        "env": {"PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1"}
+      },
+      {
+        "name": "Automation 0.3 · 离线迁移演示",
+        "type": "debugpy",
+        "request": "launch",
+        "program": "${workspaceFolder}/automation03.py",
+        "pythonArgs": ["-X", "frozen_modules=off"],
+        "cwd": "${workspaceFolder}",
+        "console": "integratedTerminal",
+        "env": {"PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1"}
+      },
+      {
+        "name": "Automation 0.2 · 离线演示",
         "type": "debugpy",
         "request": "launch",
         "program": "${workspaceFolder}/main.py",
         "pythonArgs": ["-X", "frozen_modules=off"],
+        "cwd": "${workspaceFolder}",
+        "console": "integratedTerminal",
+        "env": {"PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1"}
+      },
+      {
+        "name": "切换扩展 · 离线对照",
+        "type": "debugpy",
+        "request": "launch",
+        "program": "${workspaceFolder}/main.py",
+        "args": ["rules-demo"],
         "cwd": "${workspaceFolder}",
         "console": "integratedTerminal",
         "env": {"PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1"}

@@ -4,6 +4,7 @@ import os
 from contextlib import nullcontext
 
 from .memory import encode, stamp, uid
+from . import rules
 
 
 def digest(data):
@@ -39,6 +40,7 @@ def verify_memory(mem, s):
 
 def summary(s):
     return {"instance": s["instance_id"], "revision": s["revision"], "mode": s["mode"],
+            "policy": rules.version(s.get("extension")),
             "reason": s["reason"], "last_stop": s["last_stop"], "reserve_percent": s["reserve"],
             "task": s["plan"]["task"], "done": s["done"], "total": len(s["plan"]["batches"]),
             "last": s["plan"]["batches"][s["done"]-1] if s["done"] else None,
@@ -58,6 +60,8 @@ def control(mem, command, attempt=None):
         elif command == "reconcile":
             # Only for this kernel's report-only effects. An uncommitted response may have cost quota.
             a = s["active"]
+            if a and "review" in a:
+                raise ValueError("候选正在等待复核，请使用 approve 或 reject")
             if s["mode"] != "paused" or not a or a["id"] != attempt:
                 raise ValueError("先停止，再核对未结尝试编号")
             receipts, _ = verify_memory(mem, s)
@@ -117,13 +121,26 @@ class Engine:
     def wake(self, job, adapter, transfer=None):
         mem = self.mem
         with mem.edit() as s:
+            if s["active"] and "review" in s["active"]:
+                return "review_required"
+            doc = s.get("extension")
+            if doc and (s["mode"] == "enabled" or transfer) and not s["active"] and current(s):
+                verify_memory(mem, s)
+                blocks = rules.evaluate(doc, "before_claim", s, current(s), adapter.name)
+                if blocks:
+                    if any(b["do"] == "pause" for b in blocks) and s["mode"] == "enabled":
+                        mem.event(s, "extension_blocked", {"rules": blocks, "version": rules.version(doc)})
+                        hold(mem, s, "extension_pause")
+                    return "blocked_by_extension"
             if transfer:
                 from .transfer import confirm_transfer
                 confirm_transfer(mem, s, adapter.name, transfer)
             if s["mode"] != "enabled":
                 if s["mode"] == "preview":
                     return "preview"
-                return "wait_for_user" if s["reason"] == "reconciled_waiting_for_resume" else self.gate(s["reason"])
+                if s["reason"] in ("reconciled_waiting_for_resume", "await_resume", "review_rejected", "extension_pause"):
+                    return "wait_for_user"
+                return self.gate(s["reason"])
             if s["active"]:
                 return self.gate("busy")
             verify_memory(mem, s)
@@ -139,6 +156,9 @@ class Engine:
                            "phase": self.life["initial"]}
             if transfer:
                 s["active"]["scope"] = "one_batch"
+            if doc:
+                s["active"].update(extension=rules.version(doc), executor=adapter.name)
+                mem.event(s, "extension_bound", {"name": doc["name"], "version": rules.version(doc)})
             self.step(s, "claim_confirmed", {"input_revision": plan["input_revision"]})
         stage = "untrusted_snapshot"
         try:
@@ -177,7 +197,8 @@ class Engine:
                 job.validate(batch, attempt, answer)
                 if job.plan() != plan:
                     raise ValueError("执行期间输入发生变化")
-                self.finish(attempt, binding, answer, evidence)
+                if self.finish(attempt, binding, answer, evidence):
+                    return "review_required"
                 if reserve is not None:
                     try:
                         after = host.quota()
@@ -220,24 +241,91 @@ class Engine:
     def finish(self, attempt, binding, answer, evidence):
         with self.mem.edit() as s:
             self.owner(s, attempt)
-            a, plan = s["active"], s["plan"]
+            a = s["active"]
+            if a.get("extension") != rules.version(s.get("extension")):
+                raise ValueError("执行期间扩展版本发生变化")
             if not a.get("turn") or evidence["turn"] != a["turn"] or evidence["status"] != "completed":
                 raise ValueError("宿主回执与请求不一致")
             result = digest(answer)
             self.step(s, "candidate_located", {"result_revision": result, **evidence})
-            self.step(s, "review_passed", {"validator": plan["validator"]})
-            receipt = dict(effect_id=uid(), batch_id=a["batch"], attempt_id=attempt,
-                           input_revision=plan["input_revision"], result_revision=result,
-                           kind=plan["effect"], evidence_refs=[binding["thread"], a["turn"]],
-                           verified_at=stamp(), binding=binding, transport=evidence, answer=answer)
-            self.mem.receipt(receipt)
-            for event in self.life["branch_per_effect"][plan["effect"]]:
-                self.step(s, event, {"effect_id": receipt["effect_id"]})
-            self.step(s, "close_confirmed", {"effect_id": receipt["effect_id"]})
-            s["done"] += 1
-            if s["mode"] == "enabled":
-                s["reason"] = "ready" if current(s) else "all_accepted"
-                if current(s) and a.get("scope") == "one_batch":
-                    hold(self.mem, s, "manual_hold")
-            if s["reserve"] is None:
+            actions = rules.evaluate(s.get("extension"), "before_commit", s, current(s), a.get("executor"), answer)
+            for rule in actions:
+                self.mem.event(s, "extension_step", {"point": "before_commit", **rule})
+            stages = [r["id"] for r in actions if r["do"] == "review"]
+            if stages:
+                packet = {"binding": binding, "answer": answer, "evidence": evidence}
+                a["review"] = {"token": uid(), "stages": stages, "candidate": packet}
+                self.mem.event(s, "review_requested", {"stages": stages, "digest": digest(packet)})
+                if s["mode"] == "enabled":
+                    hold(self.mem, s, "review_required")
+                return True
+            self.commit_candidate(s, binding, answer, evidence)
+
+    def review(self, job, token, approve):
+        """Decide exactly one pending stage without issuing another host turn."""
+        with self.mem.edit() as s:
+            active = s["active"]
+            review = (active or {}).get("review")
+            if not review or review["token"] != token or active["phase"] != "candidate":
+                raise ValueError("复核编号不匹配或已处理")
+            _, events = verify_memory(self.mem, s)
+            packet = review["candidate"]
+            proof, = [e["data"] for e in events if e["kind"] == "review_requested"
+                      and e["attempt_id"] == active["id"]]
+            approved = [e["data"]["stage"] for e in events if e["kind"] == "review_approved"
+                        and e["attempt_id"] == active["id"]]
+            if (digest(packet) != proof["digest"] or active["extension"] != rules.version(s["extension"])
+                    or approved + review["stages"] != proof["stages"]):
+                raise ValueError("候选结果或扩展版本已变化")
+            stage = review["stages"][0]
+            if not approve:
+                self.mem.event(s, "review_rejected", {"stage": stage, "digest": proof["digest"]})
                 s["active"] = None
+                hold(self.mem, s, "review_rejected")
+                return "rejected"
+            if job.plan() != s["plan"] or active["batch"] != current(s)["id"]:
+                raise ValueError("复核时输入版本或批次已变化")
+            job.validate(current(s), active["id"], packet["answer"])
+            self.mem.event(s, "review_approved", {"stage": stage, "digest": proof["digest"]})
+            review["stages"].pop(0)
+            if review["stages"]:
+                review["token"] = uid()
+                return "review_required"
+            self.commit_candidate(s, **packet)
+            s["active"] = None
+            if s["reason"] == "review_required":
+                s["reason"] = "await_resume" if current(s) else "all_accepted"
+            return "closed"
+
+    def commit_candidate(self, s, binding, answer, evidence):
+        a, plan = s["active"], s["plan"]
+        result = digest(answer)
+        self.step(s, "review_passed", {"validator": plan["validator"]})
+        receipt = dict(effect_id=uid(), batch_id=a["batch"], attempt_id=a["id"],
+                       input_revision=plan["input_revision"], result_revision=result,
+                       kind=plan["effect"], evidence_refs=[binding["thread"], a["turn"]],
+                       verified_at=stamp(), binding=binding, transport=evidence, answer=answer)
+        if a.get("extension"):
+            receipt["extension"] = a["extension"]
+        self.mem.receipt(receipt)
+        for event in self.life["branch_per_effect"][plan["effect"]]:
+            self.step(s, event, {"effect_id": receipt["effect_id"]})
+        self.step(s, "close_confirmed", {"effect_id": receipt["effect_id"]})
+        batch = current(s)
+        s["done"] += 1
+        actions = rules.evaluate(s.get("extension"), "after_close", s, batch, a.get("executor"), answer)
+        for rule in actions:
+            self.mem.event(s, "extension_step", {"point": "after_close", **rule})
+        if current(s) and (s["mode"] == "enabled" or s["reason"] == "review_required"):
+            if any(r["do"] == "pause" for r in actions):
+                hold(self.mem, s, "extension_pause")
+            elif (s["reason"] == "review_required" and a.get("scope") != "one_batch"
+                  and any(r["do"] == "ready" for r in actions)):
+                s.update(mode="enabled", reason="ready")
+                self.mem.event(s, "extension_ready", {"next": current(s)["id"]})
+        if s["mode"] == "enabled":
+            s["reason"] = "ready" if current(s) else "all_accepted"
+            if current(s) and a.get("scope") == "one_batch":
+                hold(self.mem, s, "manual_hold")
+        if s["reserve"] is None:
+            s["active"] = None

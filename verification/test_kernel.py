@@ -180,8 +180,18 @@ engine(Memory(Path(sys.argv[1]))).wake(Inventory(),Crash)
 
     def test_workspace_default(self):
         config = json.loads((BASE / "AutomationKernel.code-workspace").read_text(encoding="utf-8"))
-        launch = config["launch"]["configurations"][0]
-        entry = launch["program"].replace("\u0024{workspaceFolder}", str(BASE))
-        result = subprocess.check_output([sys.executable, *launch["pythonArgs"], entry],
-                                         cwd=BASE, env={**os.environ, **launch["env"]})
-        self.assertEqual(json.loads(result)["恢复后回执"], {"A": 5, "B": 13})
+        def run(launch):
+            entry = launch["program"].replace("\u0024{workspaceFolder}", str(BASE))
+            output = subprocess.check_output([sys.executable, *launch.get("pythonArgs", []),
+                                              entry, *launch.get("args", [])],
+                                             cwd=BASE, env={**os.environ, **launch["env"]})
+            return json.loads(output)
+        actions, current, legacy, rules = config["launch"]["configurations"]
+        result = run(actions)
+        self.assertEqual(result["结果"], "accepted")
+        self.assertEqual(result["audit"]["issued"], 4)
+        migrated = run(current)
+        self.assertEqual(migrated["结果"], "closed")
+        self.assertEqual(migrated["核验"]["definitions"], 2)
+        self.assertEqual(run(legacy)["恢复后回执"], {"A": 5, "B": 13})
+        self.assertEqual([r["回执数"] for r in run(rules)], [1, 1, 1])

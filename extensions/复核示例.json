@@ -1,0 +1,8 @@
+{
+  "name": "两步复核",
+  "scope": {},
+  "rules": [
+    {"id": "核对原文", "at": "before_commit", "when": {}, "do": "review"},
+    {"id": "确认交付", "at": "before_commit", "when": {}, "do": "review"}
+  ]
+}

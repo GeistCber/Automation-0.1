@@ -1,0 +1,17 @@
+{
+  "id": "inventory",
+  "version": 2,
+  "start": "count",
+  "states": {
+    "count": {"label": "合计库存", "action": "sum"},
+    "confirm": {"label": "等待确认", "wait": true},
+    "verify": {"label": "核算", "action": "verify"},
+    "end": {"label": "已核算", "final": true}
+  },
+  "edges": [
+    {"id":"counted","from":"count","on":"counted","to":"confirm"},
+    {"id":"accepted","from":"confirm","on":"accept","to":"verify"},
+    {"id":"returned","from":"confirm","on":"recount","to":"count"},
+    {"id":"matched","from":"verify","on":"matched","to":"end"}
+  ]
+}

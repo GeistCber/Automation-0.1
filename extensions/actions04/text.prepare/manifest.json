@@ -1,0 +1,15 @@
+{
+  "api": 1,
+  "id": "text.prepare",
+  "version": "1.1.0",
+  "kind": "program",
+  "effect": "local",
+  "needs": [
+    "source"
+  ],
+  "writes": {
+    "request": "object"
+  },
+  "event": "prepared",
+  "timeout": 20
+}

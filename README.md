@@ -1,8 +1,26 @@
-# Automation 0.1　换一个执行环境，如何接着做同一项工作
+# Automation 0.4　统一动作协议
 
-以《哲学著作首版中译》为样本 · 2026 年 12 月 28 日 · 最小可运行内核
+**[0.4 实测、协议和操作指南](统一动作0.4.md)**　打开 [AutomationKernel.code-workspace](AutomationKernel.code-workspace) 默认启动 0.4 离线演示。也可执行 `python -B -X utf8 automation04.py`。仅需 Python 3.10 以上版本，默认无模型调用。VS Code 调试使用 Python 和 Python Debugger 扩展。
 
-**从这里开始**　打开 [AutomationKernel.code-workspace](AutomationKernel.code-workspace)，默认运行离线盘点示例。也可在本目录执行 `python -B -X utf8 main.py`。首次打开无需书库、Codex 或联网。需要 Python 3.10 及以上，VS Code 调试需 Python 和 Python Debugger 扩展。
+本地程序、Codex 和人工复核使用同一份生命周期定义及同一个 0.3 内核。新实例在独立副本里核验，不与原调度共享派发状态。以下 0.3、0.2 的研究记录保留各自版本的实测时间和入口。旧 Windows 接手实验在 2026 年 12 月 29 日已处于停用状态。
+
+## Automation 0.3　由扩展定义生命周期
+
+**[0.3 迁移与副本实测](生命周期0.3.md)**　执行 `python -B -X utf8 automation03.py`，或选择工作区中的 0.3 离线迁移演示。
+
+运行内核在 [kernel03](kernel03)，可编辑的流程在 [extensions/lifecycle](extensions/lifecycle)，每个运行实例单独保存在外部 SQLite 文件。D054 副本已实测四条路径和中途换版。0.3 使用此前的真实核校报告作候选，重新核对引文，不连接模型。旧暂停库和已登记的 Windows 任务继续使用 0.2。
+
+## 0.2　可替换的自动化规则与独立唤醒
+
+以《哲学著作首版中译》为样本 · 2026 年 12 月 28 日 · 沿用 0.1 的记忆协议和 SQLite 数据库
+
+**[改变范围和生命周期](可控扩展.md)**　在本目录执行 `python -B -X utf8 main.py rules-demo`。同一个任务可以直接结案、逐批暂停，也可以在写回前等待两次复核。规则可以换、可以撤回。演示只用临时记忆，现有 Windows 实验继续沿用原授权。
+
+**[Windows 独立运行与验证](Windows独立运行.md)**　任务计划服务已按时启动系统 Python，成功读取反重力的真实额度 0%。本机旧的 Codex 定时跟进已暂停。唯一授权的待办为 D054 第 11–12 行。首次测试时桌面进程仍在，完全退出后额度查询和真实模型写回的证据请查本机运行记录。
+
+本机可在此目录执行 `python -B -X utf8 watch.py show --binding "D:/Automation/反重力接手实测-01/watch.json"`。这个命令只查看运行记录。自动接手期间请保留原暂停点，避免手动派发。
+
+**0.2 旧入口**　选择工作区中的“Automation 0.2 · 离线演示”，或运行 `python -B -X utf8 main.py`。
 
 **副本实测已完成两批，实例保持暂停。** [实测记录](实测记录.md) 给出停点、运行时间线及两次会话的证据。[运行手册](运行手册.md) 说明如何查看报告、核账、暂停、恢复及迁移。运行数据单独保存在实例目录，便携包内不含书库和数据库。
 
@@ -19,7 +37,7 @@ python -B -X utf8 main.py audit   --home "D:/Automation/内核实测-01"
 
 **建议把一次自动化的交付单位定为“可核对的一批工作”。** 每批开始前，项目能说明为什么现在可以做、这次只做什么、何处必须停。每批结束后，项目能凭产物证明做到哪里，并留下下一步。即使把聊天窗口关掉，这些答案也在你手里。
 
-这份样本保留反重力现有流程。下文记载设计阶段的历史快照。旧的 `checkpoint.json` 始终作为输入证据。可运行版本只从副本提取选定材料，由 Codex 核校，进度独立存入 SQLite。没有启用定时任务。
+这份样本保留反重力现有流程。下文记载 0.1 设计阶段的历史快照。旧的 `checkpoint.json` 作为输入证据。实际进度独立存入 SQLite。0.2 的 Windows 唤醒机制位于协议之外，注册和首测详情见上方说明。
 
 ## 先看一次没有聊天历史的恢复
 
