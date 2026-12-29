@@ -1,0 +1,18 @@
+{
+  "id": "book-replay", "version": 1, "start": "prepare",
+  "states": {
+    "prepare": {"label":"核对 §83 历史文件清单","action":"archive.prepare"},
+    "candidate": {"label":"收存 §84–104 历史成果凭据","action":"archive.replay"},
+    "verify": {"label":"复核附件","action":"archive.verify"},
+    "human": {"label":"等待独立决定","action":"human.review"},
+    "accepted": {"label":"接受","final":true},
+    "rejected": {"label":"退回","final":true}
+  },
+  "edges": [
+    {"id":"prepare","from":"prepare","on":"prepared","to":"candidate"},
+    {"id":"replay","from":"candidate","on":"submitted","to":"verify"},
+    {"id":"verify","from":"verify","on":"verified","to":"human"},
+    {"id":"approve","from":"human","on":"decided","if":{"decision":"approve"},"to":"accepted"},
+    {"id":"reject","from":"human","on":"decided","if":{"decision":"reject"},"to":"rejected"}
+  ]
+}
