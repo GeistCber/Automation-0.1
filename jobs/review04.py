@@ -1,5 +1,6 @@
 """One independent copy-only acceptance. No access to the original dispatch queue."""
 from jobs.review03 import ReviewCopy
+from jobs.handoff04 import ACP_PACKAGES, check_evidence, handoff_from_copy
 from kernel03.graph import digest,require,encode
 import json
 from copy import deepcopy
@@ -33,6 +34,10 @@ def check_copy(home, seed):
     job = ReviewCopy(home)
     base,source = seed["base"], seed["fixed"]["source"]
     job.check(base)
+    if seed.get("providers"):
+        require(seed["providers"]==ACP_PACKAGES and job.seed()==base
+                and seed["fixed"]["handoff"]==handoff_from_copy(home, base),
+                "反重力接手基线或执行者发生变化")
     require(source["batch"]==base["batch"] and source["mode"]==seed["mode"]=="live"
             and source["rows"]==[job.job.pairs[n] for n in base["batch"]["lines"]], "材料不符")
     return job
@@ -52,9 +57,13 @@ def audit_copy(home, db):
     if "answer" in facts:
         binding = facts["evidence"]["binding"]
         transport = facts["evidence"]["transport"]
-        require(binding["adapter"]=="codex-app-server" and binding["ephemeral"] is True
-                and binding["thread"] and transport["turn"] and transport["status"]=="completed"
-                and transport["observed"][-1]=="turn/completed","真实会话回执不符")
+        if seed.get("providers"):
+            check_evidence(seed["fixed"]["handoff"], facts["evidence"])
+            audit.update(handoff=facts["evidence"]["handoff"], adapter=binding["adapter"])
+        else:
+            require(binding["adapter"]=="codex-app-server" and binding["ephemeral"] is True
+                    and binding["thread"] and transport["turn"] and transport["status"]=="completed"
+                    and transport["observed"][-1]=="turn/completed","真实会话回执不符")
         for row in facts["answer"]["rows"]:
             for field in ("latin","chinese"):
                 length = len(row[field].strip())
@@ -82,5 +91,7 @@ def audit_copy(home, db):
         require(calls==["text.prepare","codex.review","text.verify","human.review"]
                 and audit["received"]==len(calls),"副本执行记录不完整")
     prior = seed["base"]["legacy"]
-    return {**audit,"commands":calls,"old_events":len(prior["events"]),"old_receipts":len(prior["receipts"]),
+    providers = seed.get("providers", {})
+    commands = [providers.get(slot,slot) for slot in calls]
+    return {**audit,"commands":commands,"flow":s["flow"],"old_events":len(prior["events"]),"old_receipts":len(prior["receipts"]),
             "old_stop":prior["state"]["reason"],"copy_only":True}

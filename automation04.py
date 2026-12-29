@@ -7,7 +7,9 @@ from pathlib import Path
 import sqlite3
 import sys
 
-from actions04.host import Host, ROOT
+from actions04.host import ROOT
+from actions04.providers import ProviderHost
+from jobs.handoff04 import ACP_PACKAGES, handoff_from_copy
 from jobs.review03 import safe_home
 from jobs.review04 import audit_copy, check_copy, seed_from_copy
 from kernel03.graph import load, require
@@ -20,7 +22,13 @@ def summary(db):
     out = {k:s[k] for k in ("instance","rev","stage","mode","reason","last_stop")}
     out["action"] = pending["action"] if pending else None
     out["transport"] = pending["status"] if pending else "closed"
-    out["batch"] = db.inputs(s)["fixed"]["source"]["batch"]["id"]
+    seed = db.inputs(s)
+    out["batch"] = seed["fixed"]["source"]["batch"]["id"]
+    if seed.get("providers"):
+        out["executor"] = seed["providers"]["codex.review"]
+        if out["action"] in seed["providers"]:
+            out["slot"] = out["action"]
+            out["action"] = seed["providers"][out["slot"]]
     if out["action"]=="human.review" and out["transport"]=="ready":
         out.update(transport="waiting_for_operator",token=s["entry"])
     if s.get("receipt"):
@@ -34,11 +42,14 @@ def main():
                         choices="demo init status resume step pause show decide audit history".split())
     parser.add_argument("--home",type=Path)
     parser.add_argument("--name",default="",help="隔离不同实测批次，旧库不会覆盖")
+    parser.add_argument("--executor",choices=["codex","antigravity"],help="仅初始化时选择执行者，默认 codex")
     parser.add_argument("--live",action="store_true",help="仅对当前一步允许一次真实模型请求")
     parser.add_argument("--token")
     parser.add_argument("--choice",choices=["approve","reject"])
     args = parser.parse_args()
     op = args.action
+    if args.executor and op!="init":
+        parser.error("仅 init 可绑定执行者，已有实例不能改派")
     if args.live and op!="step":
         parser.error("--live 只用于 step")
     if (op=="decide" and not (args.token and args.choice)) or (op!="decide" and (args.token or args.choice)):
@@ -50,16 +61,23 @@ def main():
     home = safe_home(args.home)
     require(re.fullmatch(r"[a-zA-Z0-9_-]{0,40}",args.name),"实例名无效")
     dbfile = home/("automation04"+("-"+args.name if args.name else "")+".sqlite3")
-    host = Host()
+    host = ProviderHost()
     if op=="init":
         graph = load(ROOT/"review.json")
-        seed = host.bind(seed_from_copy(home),graph)
+        seed = seed_from_copy(home)
+        providers = None
+        if args.executor=="antigravity":
+            seed["fixed"]["handoff"] = handoff_from_copy(home, seed["base"])
+            providers = ACP_PACKAGES
+        seed = host.bind(seed, graph, providers=providers)
     with closing(Runtime(dbfile,create=op=="init",readonly=op in ("status","show","history","audit"))) as db:
         if op=="init":
             db.initialize(seed,graph)
         elif op=="history":
+            providers = db.inputs(db.state()).get("providers", {})
             return [{"seq":e["state"]["rev"],"at":e["at"],"kind":e["kind"],"stage":e["state"]["stage"],
-                     "detail":e["detail"]} for e in db.history()]
+                     "detail":e["detail"], **({"package":providers[e["detail"]["action"]]}
+                         if e["detail"].get("action") in providers else {})} for e in db.history()]
         elif op=="audit":
             return {**summary(db),"audit":audit_copy(home,db)}
         elif op=="show":

@@ -1,0 +1,11 @@
+{
+  "api": 1,
+  "id": "antigravity.verify",
+  "version": "1.0.0",
+  "kind": "program",
+  "effect": "local",
+  "needs": ["source", "answer", "evidence", "handoff"],
+  "writes": {"proof": "object"},
+  "event": "verified",
+  "timeout": 20
+}

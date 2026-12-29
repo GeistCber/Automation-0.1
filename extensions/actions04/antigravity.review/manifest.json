@@ -1,0 +1,11 @@
+{
+  "api": 1,
+  "id": "antigravity.review",
+  "version": "1.0.0",
+  "kind": "program",
+  "effect": "model",
+  "needs": ["request", "handoff"],
+  "writes": {"answer": "object", "evidence": "object"},
+  "event": "reviewed",
+  "timeout": 300
+}
