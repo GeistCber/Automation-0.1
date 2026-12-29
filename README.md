@@ -1,6 +1,14 @@
-# Automation 0.4　统一动作协议
+# Automation 0.5　原生会话领取原型
 
-**[0.4 实测、协议和操作指南](统一动作0.4.md)**　打开 [AutomationKernel.code-workspace](AutomationKernel.code-workspace) 默认启动 0.4 离线演示。也可执行 `python -B -X utf8 automation04.py`。仅需 Python 3.10 以上版本，默认无模型调用。VS Code 调试使用 Python 和 Python Debugger 扩展。
+**[实测与 A01–A09 验收表](原生会话0.5.md)** · **[启动、绑定和操作说明](运行手册0.5.md)** · [统一工作区](AutomationKernel.code-workspace)
+
+Python 3.10 以上版本。在本目录运行 `python -B -X utf8 automation05.py` 或选择工作区第一个启动项，默认在临时库演示盘点事件、延期、重启和去重。首次打开无需账户及模型。运行 `python -B -X utf8 -m unittest discover -s verification` 做离线验证。真实原窗实验另需本机已登录的客户端和独立副本。
+
+0.5 保留 0.4 的主动执行路径。新增的领取路径在 [pull05](pull05) 中，外部服务只投递事件标识，原生对话自行领取、核对记忆和提交。操作者另行核对原窗证据。原型尚未通过全部验收，尤其是物理停止与业务状态的自动联动。
+
+## Automation 0.4　统一动作协议
+
+**[0.4 实测、协议和操作指南](统一动作0.4.md)**　打开工作区，选择第二项启动 0.4 离线演示。也可执行 `python -B -X utf8 automation04.py`。默认无模型调用。VS Code 调试使用 Python 和 Python Debugger 扩展。
 
 **[反重力独立动作与跨执行者实测](反重力动作0.4.md)**　新实例在 `init` 时用 `--executor antigravity` 选择反重力，省略此选项沿用 Codex。已实测从 Codex 第 26 条事件的独立归档恢复，反重力先复述七项交接信息，再核校 D054 第 11–12 行并写回新实例。一次派发有两轮模型请求。旧实例、原书稿和原自动化不参与调度。
 

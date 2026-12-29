@@ -186,7 +186,11 @@ engine(Memory(Path(sys.argv[1]))).wake(Inventory(),Crash)
                                               entry, *launch.get("args", [])],
                                              cwd=BASE, env={**os.environ, **launch["env"]})
             return json.loads(output)
-        actions, current, legacy, rules = config["launch"]["configurations"]
+        pull, actions, current, legacy, rules = config["launch"]["configurations"]
+        offline=run(pull)
+        self.assertTrue(offline["重复事件合并"])
+        self.assertTrue(offline["重启后未重发"])
+        self.assertEqual(offline["对账状态"],"delivered")
         result = run(actions)
         self.assertEqual(result["结果"], "accepted")
         self.assertEqual(result["audit"]["issued"], 4)

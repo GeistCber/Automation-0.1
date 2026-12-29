@@ -1,0 +1,304 @@
+"""Delivery ledger next to a 0.4 runtime. No control over a desktop model loop."""
+from contextlib import closing, contextmanager
+from pathlib import Path
+import json
+import secrets
+import sqlite3
+import time
+
+from actions04.host import Host, ROOT
+from jobs.review03 import safe_home
+from jobs.review04 import seed_from_copy, check_copy, audit_copy
+from jobs.handoff04 import handoff_from_copy, check_ack
+from kernel03.graph import digest, encode, require, load
+from kernel03.runtime import Runtime, uid
+from pull05.delivery import UUID
+
+
+def policy():
+    rules=load(ROOT.parent/"native05.json")
+    require(rules["version"]==1 and rules["delivery"]=="pull" and rules["stop_at"]=="human"
+            and rules["max_unconfirmed"]==1 and rules["allow_publish"] is False, "不支持的策略")
+    return rules
+
+
+def legacy_issue(home):
+    path=home/"prior-04.sqlite3"
+    if not path.exists():
+        return []
+    with closing(Runtime(path,readonly=True)) as old:
+        audit_copy(home,old)
+        s=old.state()
+        require(s["stage"]=="accepted" and s["mode"]=="closed", "前序报告未接受")
+        return [{"line":r["line"],"note":r["note"]} for r in s["facts"]["answer"]["rows"]
+                if r["verdict"]!="大意相符"]
+
+
+def dbpath(home,event):
+    require(isinstance(event,str) and len(event)==32 and all(c in "0123456789abcdef" for c in event),
+            "事件格式错误")
+    return safe_home(home)/("native05-"+event+".sqlite3")
+
+
+def create(home, host, thread, *, instruction="", event=None, predecessor=None):
+    home=safe_home(home)
+    limits=policy()
+    require(host in limits["allowed_hosts"] and UUID.fullmatch(thread),"未授权的宿主或会话")
+    require(len(instruction)<=180,"要求过长")
+    event=event or uid()
+    path=dbpath(home,event)
+    if path.exists():
+        with closing(Broker(home,event)) as b:
+            m=b.meta()
+            require((m["host"],m["thread"],m["instruction"])==(host,thread,instruction)
+                    and b.seed.get("predecessor")==predecessor,"重复事件内容冲突")
+            return event
+    seed=seed_from_copy(home)
+    require(len(seed["base"]["batch"]["lines"])<=limits["max_rows"],"批量超限")
+    seed["fixed"]["handoff"]=handoff_from_copy(home,seed["base"])
+    seed["issues"]=legacy_issue(home)
+    if predecessor:
+        seed["predecessor"]=predecessor
+    seed["delivery05"]=limits
+    flow=load(ROOT/"review.json")
+    with closing(Runtime(path,create=True)) as db:
+        db.initialize(Host().bind(seed,flow),flow)
+        db.control("resume")
+        s=Host().step(db)
+        require(s["stage"]=="model" and s["pending"]["status"]=="ready","工作单未就绪")
+        require(len(encode(s["facts"]["request"]).encode())<=limits["max_request_bytes"],"材料预算超限")
+        db.db.executescript("""
+          CREATE TABLE binding(one INTEGER PRIMARY KEY CHECK(one=1),body TEXT NOT NULL);
+          CREATE TABLE delivery(seq INTEGER PRIMARY KEY,kind TEXT,at REAL,detail TEXT);
+        """)
+        meta=dict(event=event,host=host,thread=thread,instruction=instruction,phase="ready",claims=0,
+                  notify="pending",revision=s["rev"],generation=1,lease=None)
+        with db.db:
+            db.db.execute("BEGIN IMMEDIATE")
+            db.db.execute("INSERT INTO binding VALUES(1,?)",(encode(meta),))
+            db.db.execute("INSERT INTO delivery(kind,at,detail) VALUES('ready',?,?)",
+                          (time.time(),encode({"instance":s["instance"],"flow":s["flow"]})))
+    return event
+
+
+class Broker:
+    def __init__(self,home,event):
+        self.home=safe_home(home)
+        self.rt=Runtime(dbpath(self.home,event))
+        self.sql=self.rt.db
+        self.seed=self.rt.inputs(self.rt.state())
+        self.rules=self.seed["delivery05"]
+        require(self.meta()["event"]==event,"错库")
+
+    def close(self):
+        self.rt.close()
+
+    def meta(self):
+        return json.loads(self.sql.execute("SELECT body FROM binding WHERE one=1").fetchone()[0])
+
+    def log(self,kind,**details):
+        self.sql.execute("INSERT INTO delivery(kind,at,detail) VALUES(?,?,?)",(kind,time.time(),encode(details)))
+
+    @contextmanager
+    def transaction(self):
+        with self.sql:
+            self.sql.execute("BEGIN IMMEDIATE")
+            m=self.meta()
+            yield m
+            self.sql.execute("UPDATE binding SET body=? WHERE one=1",(encode(m),))
+
+    def status(self):
+        m=self.meta()
+        s=self.rt.state()
+        return {**{k:m[k] for k in ("event","phase","notify","host","claims","generation","instruction")},
+                "stage":s["stage"],"revision":s["rev"],"batch":self.seed["base"]["batch"]["id"],
+                "events":[r[0] for r in self.sql.execute("SELECT kind FROM delivery ORDER BY seq")]}
+
+    def notify(self,send):
+        with self.transaction() as m:
+            if m["phase"]!="ready" or m["notify"]!="pending":
+                return {"status":"suppressed"}
+            m["notify"]="unknown"
+            self.log("notifying",host=m["host"],generation=m["generation"])
+        result=send(m["host"],m["thread"],m["event"])
+        with self.transaction() as after:
+            if m["generation"]==after["generation"]:
+                after["notify"]=result["status"]
+                self.log("notification",**result)
+        return result
+
+    def control(self,op,*,text="",host=None,thread=None):
+        with self.transaction() as m:
+            if op=="pause":
+                require(m["phase"] in ("ready","claiming","claimed","confirmed","submitted"),"当前不可暂停")
+                if thread:
+                    require(m["thread"]==thread and text.strip(),"停止证据与原窗不符")
+                    self.log("window_stop_observed",thread=thread,observation=text[:120])
+                m["held"]=m["phase"]
+                m["phase"]="paused"
+                m["lease"]=None
+            elif op=="resume":
+                require(m["phase"]=="paused","仅明确暂停后可恢复")
+                if m["held"]=="submitted":
+                    require(not host and not thread,"已有结果，只可验收")
+                    m["phase"]="submitted"
+                else:
+                    if m["held"]=="claiming":
+                        require(text.strip(),"在途状态未知，须先对账并说明恢复依据")
+                        state=self.rt.state()
+                        require(state["stage"]=="model" and state["pending"]["status"] in ("ready","issued"),
+                                "先对账，不得重发")
+                        m["revision"]=state["rev"]
+                    if host or thread:
+                        require(host in self.rules["allowed_hosts"] and UUID.fullmatch(thread or ""),"重绑无效")
+                        m.update(host=host,thread=thread)
+                    m.update(phase="ready",generation=m["generation"]+1,notify="pending")
+                    m.pop("ack",None)
+                    if text:
+                        require(len(text)<=180,"恢复指令过长")
+                        m["instruction"]=text
+            elif op=="correct":
+                require(m["phase"] in ("claimed","confirmed") and 0<len(text)<=180,"纠正不可用")
+                m.update(instruction=text,phase="claimed")
+            else:
+                raise ValueError("控制命令无效")
+            self.log(op,generation=m["generation"],instruction=m["instruction"])
+        return self.status()
+
+    def audit(self):
+        audit=self.rt.audit()
+        m=self.meta()
+        s=self.rt.state()
+        self.check_material()
+        if "answer" in m:
+            self.validate(m["answer"])
+            check_ack(self.seed["fixed"]["handoff"],m["ack"])
+            require(digest(m["answer"])==m["candidate"],"本地候选已变化")
+        if m["phase"] in ("review","closed"):
+            facts=s["facts"]
+            proof=facts["proof"]
+            require(facts["answer"]==m["answer"] and proof["candidate"]==m["candidate"]
+                    and proof["evidence"]==digest(facts["evidence"])
+                    and proof["source"]==digest(self.seed["fixed"]["source"])
+                    and facts["evidence"]["binding"]=={"adapter":m["host"]+"-native","thread":m["thread"]}
+                    and facts["evidence"]["transport"]=={"channel":"pull","event":m["event"],"observation":m["turn"]}
+                    and facts["evidence"]["handoff"]==m["ack"],"原窗回执核对失败")
+            if s["mode"]=="closed":
+                require(facts["actor"]=="operator" and facts["reviewed_hash"]==m["candidate"]
+                        and s["stage"]=={"approve":"accepted","reject":"rejected"}[facts["decision"]],
+                        "人工回执不符")
+        return audit
+
+    def decide(self,token,choice):
+        m=self.meta()
+        require(m["phase"]=="review" and choice and token,"需要复核令牌和明确决定")
+        self.audit()
+        if self.rt.state()["mode"]!="closed":
+            Host().decide(self.rt,token,choice,"operator")
+        with self.transaction() as current:
+            s=self.rt.state()
+            require(s["mode"]=="closed" and s["facts"]["decision"]==choice
+                    and s["facts"]["reviewed_hash"]==current["candidate"],"人工决定冲突")
+            if current["phase"]=="review":
+                current["phase"]="closed"
+                self.log("decision",choice=choice,candidate=current["candidate"])
+        return self.status()
+
+    def handle(self,name,args,host,thread):
+        require(args["event"]==self.meta()["event"],"错误事件")
+        with self.transaction() as m:
+            require(host==m["host"] and thread==m["thread"],"非绑定会话")
+            if name=="status":
+                return self.status()
+            fixed=self.seed["fixed"]
+            if name=="claim":
+                require(m["phase"]=="ready" and m["claims"]<self.rules["max_claims"],"已领取、已停止或超出预算")
+                s=self.rt.state()
+                require(s["mode"]=="running" and s["stage"]=="model" and
+                        s["rev"]==m["revision"] and s["pending"]["status"] in ("ready","issued"),"版本不符")
+                self.check_material()
+                m.update(phase="claiming",claims=m["claims"]+1,lease=secrets.token_hex(16))
+                self.log("claiming",generation=m["generation"],host=host)
+            else:
+                require(m["lease"] and secrets.compare_digest(m["lease"],args["token"]),"令牌失效")
+                if name=="stop":
+                    require(m["phase"] in ("claimed","confirmed"),"当前不可撤销")
+                    m.update(held=m["phase"],phase="paused",lease=None)
+                    self.log("window_stop_requested",host=host,generation=m["generation"])
+                    return {"status":"paused","next":"已撤销本次领取，不得继续提交。"}
+                if name=="confirm":
+                    require(m["phase"] in ("claimed","confirmed"),"不可确认")
+                    check_ack(fixed["handoff"],args["ack"])
+                    m.update(phase="confirmed",ack=args["ack"])
+                    self.log("confirmed",ack=digest(args["ack"]))
+                    return {"current_status":"本次副本已明确恢复。view.mode 和 manual_hold 仅为历史记忆，当前按本次 instruction 和窗口实时指示执行。",
+                            "predecessor":self.seed.get("predecessor"),
+                            "instruction":m["instruction"],"prior_open_questions":self.seed["issues"],
+                            "work":self.rt.state()["facts"]["request"]["prompt"],
+                            "next":"先在当前窗口简述已识别的进度。遵守 instruction。用 submit 提交 event、token、answer。answer 含 attempt、batch、rows，每行含 line、latin、chinese、verdict、note。"}
+                require(name=="submit","不支持的操作")
+                answer=args["answer"]
+                if m["phase"] in ("submitted","checking","review","closed"):
+                    require(digest(answer)==m["candidate"],"冲突结果")
+                    return {"status":"duplicate","candidate":m["candidate"]}
+                require(m["phase"]=="confirmed" and len(encode(answer).encode())<=self.rules["max_response_bytes"],"未确认或超出预算")
+                self.validate(answer)
+                m.update(phase="submitted",candidate=digest(answer),answer=answer)
+                self.log("stored",candidate=m["candidate"],host=host)
+                return {"status":"stored","candidate":m["candidate"],"next":"候选已收存，停止，等待独立验收。"}
+        # The durable lease wins first. If interrupted between stores, fail closed.
+        if s["pending"]["status"]=="ready":
+            s=self.rt.claim(s["rev"])
+        with self.transaction() as current:
+            require(current["phase"]=="claiming" and current["lease"]==m["lease"],"领取已取消")
+            current.update(phase="claimed",revision=s["rev"])
+            self.log("claimed",revision=s["rev"],host=host)
+            return {"event":m["event"],"token":m["lease"],"view":fixed["handoff"]["view"],
+                    "current_status":"本次副本已恢复，view 表示历史暂停点。先复述记忆，按本次指令继续。",
+                    "next":"根据 view 自主推断，调用 confirm，arguments 为 event、token、ack。ack 必须只含 instance、revision 整数、previous_executor、last_batch、stop_reason、next_batch、last_effect（最后一个 effect_id）。批次用完整 id。若原窗收到停止指令，改用 stop，arguments 仅 event、token。"}
+
+    def check_material(self):
+        job=check_copy(self.home,self.seed)
+        require(job.seed()==self.seed["base"] and legacy_issue(self.home)==self.seed["issues"],"副本或上次验收已改变")
+        return job.job
+
+    def validate(self,answer):
+        job=self.check_material()
+        source=self.seed["fixed"]["source"]
+        job.validate(source["batch"],source["attempt"],answer)
+
+    def verify(self,thread,turn):
+        """Operator must have independently observed this response on the original thread."""
+        with self.transaction() as m:
+            require(m["thread"]==thread and turn.strip() and len(turn)<=100,"缺少原窗证据")
+            if m["phase"] in ("review","closed"):
+                require(m["turn"]==turn,"验收轮次冲突")
+                return self.status()
+            require(m["phase"] in ("submitted","checking"),"尚无可验候选")
+            self.validate(m["answer"])
+            check_ack(self.seed["fixed"]["handoff"],m["ack"])
+            require(m["candidate"]==digest(m["answer"]),"候选变化")
+            if m["phase"]=="submitted":
+                m.update(phase="checking",turn=turn)
+                self.log("window_checked",thread=thread,turn=turn)
+            require(m["turn"]==turn,"核对记录冲突")
+        evidence={"binding":{"adapter":m["host"]+"-native","thread":thread},
+                  "transport":{"observation":turn,"channel":"pull","event":m["event"]},
+                  "handoff":m["ack"],"instruction":m["instruction"],"generation":m["generation"]}
+        s=self.rt.state()
+        if s["stage"]=="model":
+            self.rt.observe(s["entry"],{"answer":m["answer"],"evidence":evidence})
+            s=self.rt.advance(s["entry"])
+        if s["stage"]=="verify":
+            proof={"candidate":m["candidate"],"source":digest(self.seed["fixed"]["source"]),
+                   "evidence":digest(evidence),"lines":self.seed["base"]["batch"]["lines"],
+                   "matched_quotes":2*len(m["answer"]["rows"])}
+            require(s["facts"]["evidence"]==evidence and s["facts"]["answer"]==m["answer"],"执行证据不符")
+            s=self.rt.step(lambda *_:{"proof":proof})
+        require(s["stage"]=="human" and s["facts"]["proof"]["candidate"]==m["candidate"],"验收未完成")
+        with self.transaction() as m:
+            if m["phase"]=="checking":
+                m["phase"]="review"
+                m["notify"]="delivered"
+                self.log("verified",candidate=m["candidate"])
+        return self.status()

@@ -4,6 +4,15 @@
     "version": "0.2.0",
     "configurations": [
       {
+        "name": "Automation 0.5 · 离线事件与恢复",
+        "type": "debugpy",
+        "request": "launch",
+        "program": "${workspaceFolder}/automation05.py",
+        "cwd": "${workspaceFolder}",
+        "console": "integratedTerminal",
+        "env": {"PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1"}
+      },
+      {
         "name": "Automation 0.4 · 统一动作离线演示",
         "type": "debugpy",
         "request": "launch",
