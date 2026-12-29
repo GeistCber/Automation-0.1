@@ -14,6 +14,7 @@ from pull05 import mcp
 from pull05.broker import Broker, create, dbpath
 from pull05.delivery import codex_queue, signal, primer
 from pull05.events import Inbox, demo
+from pull05.monitor import arm, button_window, watch
 
 
 def session(host):
@@ -29,7 +30,17 @@ def tools(home,host):
             require(target is not None,"宿主未提供会话 ID，不能从该入口领取")
             if name=="claim":
                 require(b.meta()["notify"]!="pending","事件尚未触发")
-            return b.handle(name,args,host,target)
+            result=b.handle(name,args,host,target)
+            if name=="claim":
+                return button_window(b) or result
+            if name=="status" and b.meta().get("watch",{}).get("continuation"):
+                with b.transaction() as m:
+                    if m["phase"]!="claimed" or m.get("status_probe") or m["watch"]["generation"]!=m["generation"]:
+                        return result
+                    m["status_probe"]=True
+                    b.log("status_probe",generation=m["generation"])
+                return button_window(b) or result
+            return result
     return handle
 
 
@@ -55,7 +66,7 @@ def wake(home,event):
 
 def issue(home,event):
     with Inbox(home/"inbox05.sqlite3") as box, closing(Broker(home,event)) as b:
-        if b.meta()["phase"]!="ready":
+        if b.blocked() or b.meta()["phase"]!="ready":
             return {"event":event,"delivery":"suppressed"}
         if not reserve_thread(box,home,b.meta()):
             return {"event":event,"delivery":"busy_deferred"}
@@ -98,7 +109,7 @@ def follow(home,parent,host,thread,instruction):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("op",nargs="?",default="demo",choices=(
-        "demo agent mcp prime emit wake wait list status report pause resume correct verify decide audit").split())
+        "demo agent mcp prime emit hook-spec wake watch wait list status report pause resume correct verify decide audit").split())
     p.add_argument("--home", type=Path)
     p.add_argument("--host",choices=["codex","antigravity"])
     p.add_argument("--thread")
@@ -113,6 +124,9 @@ def main():
     p.add_argument("--trigger",choices=["external","manual","result","timer"],default="external")
     p.add_argument("--due",type=float)
     p.add_argument("--send",action="store_true")
+    p.add_argument("--watch-seconds",type=int,default=0)
+    p.add_argument("--probe-seconds",type=int,default=0,help="仅供测试原窗按钮，领取后保持命令在途，不执行核校")
+    p.add_argument("--codex-home",type=Path)
     a=p.parse_args()
     if a.op=="demo":
         return demo()
@@ -145,6 +159,8 @@ def main():
             create(home,a.host,a.thread,instruction=a.text,event=event)
     else:
         event=a.event
+    if a.op=="watch":
+        return watch(home,event,a.watch_seconds or 300)
     if a.op=="wait":
         require(event,"需要已登记事件")
         with Inbox(home/"inbox05.sqlite3") as box,closing(Broker(home,event)) as b:
@@ -154,8 +170,20 @@ def main():
             time.sleep(remaining)
     if a.op in ("wake","wait") or (a.op=="emit" and a.send):
         require(event,"需指定事件")
-        return issue(home,event)
+        if a.watch_seconds or a.probe_seconds:
+            with closing(Broker(home,event)) as b:
+                m=b.meta()
+                eligible=m["phase"]=="ready" and m["notify"]=="pending" and not b.blocked()
+            if eligible:
+                arm(home,event,probe_seconds=a.probe_seconds,codex_home=a.codex_home)
+        result=issue(home,event)
+        if a.watch_seconds and isinstance(result["delivery"],dict):
+            result["watch"]=watch(home,event,a.watch_seconds)
+        return result
     with closing(Broker(home,event)) as b:
+        if a.op=="hook-spec":
+            from pull05.hook import specification
+            return specification(home,b.meta())
         if a.op in ("pause","correct","resume"):
             return b.control(a.op,text=a.text,host=a.host,thread=a.thread)
         if a.op=="verify":

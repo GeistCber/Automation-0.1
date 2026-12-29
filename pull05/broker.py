@@ -89,6 +89,14 @@ class Broker:
         self.seed=self.rt.inputs(self.rt.state())
         self.rules=self.seed["delivery05"]
         require(self.meta()["event"]==event,"错库")
+        # A retry key, thread or provider is not a new business assignment.
+        base=self.seed["base"]
+        self.scope=digest([base.get("legacy",{}).get("state",{}).get("instance_id"),
+                           base["batch"]["id"],self.rt.state()["flow"]])
+        guard=self.home/"stops05.sqlite3"
+        require(guard.resolve()==guard and (not guard.exists() or guard.stat().st_nlink==1),"停止库不是独立文件")
+        self.sql.execute("ATTACH DATABASE ? AS stops",(str(guard),))
+        self.sql.execute("CREATE TABLE IF NOT EXISTS stops.holds(scope TEXT,event TEXT PRIMARY KEY,reason TEXT)")
 
     def close(self):
         self.rt.close()
@@ -98,6 +106,42 @@ class Broker:
 
     def log(self,kind,**details):
         self.sql.execute("INSERT INTO delivery(kind,at,detail) VALUES(?,?,?)",(kind,time.time(),encode(details)))
+
+    def blocked(self):
+        return bool(self.sql.execute("SELECT 1 FROM stops.holds WHERE scope=?",(self.scope,)).fetchone())
+
+    def _hold(self,m,reason,proof=None):
+        """Revoke the externally visible capability and freeze the runtime atomically."""
+        require(m["phase"] in ("ready","claiming","claimed","confirmed","submitted"),"不可停止当前阶段")
+        s=self.rt.state()
+        require(s["mode"]=="running" and s["stage"]=="model","不是可撤销的模型动作")
+        descriptor={"stage":s["stage"],"reason":reason,"rev":s["rev"]+1,
+                    "generation":m["generation"],"proof":proof or {}}
+        m.update(held=m["phase"],phase="paused",lease=None,stop=descriptor,
+                 pending_before=s["pending"]["status"])
+        s["pending"]["status"]="held"
+        s.update(mode="paused",reason=reason,last_stop=descriptor)
+        self.rt._append(s,"pause",descriptor)
+        m["revision"]=s["rev"]
+        self.sql.execute("INSERT INTO stops.holds VALUES(?,?,?)",(self.scope,m["event"],reason))
+        self.log("revoked",reason=reason,generation=m["generation"])
+
+    def native_stop(self,thread,generation,proof):
+        with self.transaction() as m:
+            require(thread==m["thread"] and generation==m["generation"],"过期会话或代次")
+            w=m.get("watch",{})
+            require((w.get("host"),w.get("thread"),w.get("generation"))==
+                    (m["host"],thread,generation),"停止观察未绑定本次领取")
+            valid={"codex":{("codex.turn_aborted","interrupted"),("codex.Interrupt","interrupted")},
+                   "antigravity":{("antigravity.Stop","USER_CANCELED")}}
+            require((proof.get("source"),proof.get("reason")) in valid[m["host"]]
+                    and isinstance(proof.get("turn"),str) and proof["turn"].strip(),"没有明确中断信号")
+            if m["phase"]=="paused":
+                return False
+            require(m["notify"]!="pending" or m["phase"]!="ready","尚未投递")
+            self._hold(m,"native_interrupt",proof)
+            self.log("native_stop",generation=generation,**proof)
+            return True
 
     @contextmanager
     def transaction(self):
@@ -111,12 +155,15 @@ class Broker:
         m=self.meta()
         s=self.rt.state()
         return {**{k:m[k] for k in ("event","phase","notify","host","claims","generation","instruction")},
+                "runtime_mode":s["mode"],"lease_active":bool(m["lease"]) and not self.blocked()
+                and m["phase"] in ("claiming","claimed","confirmed"),
+                "blocked":self.blocked(),"stop":m.get("stop"),
                 "stage":s["stage"],"revision":s["rev"],"batch":self.seed["base"]["batch"]["id"],
                 "events":[r[0] for r in self.sql.execute("SELECT kind FROM delivery ORDER BY seq")]}
 
     def notify(self,send):
         with self.transaction() as m:
-            if m["phase"]!="ready" or m["notify"]!="pending":
+            if self.blocked() or m["phase"]!="ready" or m["notify"]!="pending":
                 return {"status":"suppressed"}
             m["notify"]="unknown"
             self.log("notifying",host=m["host"],generation=m["generation"])
@@ -134,11 +181,20 @@ class Broker:
                 if thread:
                     require(m["thread"]==thread and text.strip(),"停止证据与原窗不符")
                     self.log("window_stop_observed",thread=thread,observation=text[:120])
-                m["held"]=m["phase"]
-                m["phase"]="paused"
-                m["lease"]=None
+                self._hold(m,"manual_hold")
             elif op=="resume":
                 require(m["phase"]=="paused","仅明确暂停后可恢复")
+                if m.get("stop",{}).get("reason")=="reconcile_cancel":
+                    require(text.strip(),"需核对无法唯一关联的取消信号，再说明恢复依据")
+                if m.get("stop"):
+                    s=self.rt.state()
+                    require(s["mode"]=="paused" and s["pending"]["status"]=="held"
+                            and s["last_stop"]==m["stop"],"暂停凭据不匹配")
+                    s["pending"]["status"]=m.pop("pending_before")
+                    s.update(mode="running",reason="enabled")
+                    self.rt._append(s,"resume",{"generation":m["generation"],"reason":"operator"})
+                    m["revision"]=s["rev"]
+                    self.sql.execute("DELETE FROM stops.holds WHERE scope=? AND event=?",(self.scope,m["event"]))
                 if m["held"]=="submitted":
                     require(not host and not thread,"已有结果，只可验收")
                     m["phase"]="submitted"
@@ -154,6 +210,8 @@ class Broker:
                         m.update(host=host,thread=thread)
                     m.update(phase="ready",generation=m["generation"]+1,notify="pending")
                     m.pop("ack",None)
+                    m.pop("watch",None)
+                    m.pop("status_probe",None)
                     if text:
                         require(len(text)<=180,"恢复指令过长")
                         m["instruction"]=text
@@ -169,6 +227,11 @@ class Broker:
         audit=self.rt.audit()
         m=self.meta()
         s=self.rt.state()
+        if m.get("stop") and m["phase"]=="paused":
+            require(s["mode"]=="paused" and s["pending"]["status"]=="held" and
+                    s["last_stop"]==m["stop"] and m["lease"] is None and
+                    self.sql.execute("SELECT 1 FROM stops.holds WHERE scope=? AND event=?",
+                                     (self.scope,m["event"])).fetchone(),"停止状态不一致")
         self.check_material()
         if "answer" in m:
             self.validate(m["answer"])
@@ -212,6 +275,7 @@ class Broker:
                 return self.status()
             fixed=self.seed["fixed"]
             if name=="claim":
+                require(not self.blocked(),"该批任务已停止，需明确恢复")
                 require(m["phase"]=="ready" and m["claims"]<self.rules["max_claims"],"已领取、已停止或超出预算")
                 s=self.rt.state()
                 require(s["mode"]=="running" and s["stage"]=="model" and
@@ -223,9 +287,11 @@ class Broker:
                 require(m["lease"] and secrets.compare_digest(m["lease"],args["token"]),"令牌失效")
                 if name=="stop":
                     require(m["phase"] in ("claimed","confirmed"),"当前不可撤销")
-                    m.update(held=m["phase"],phase="paused",lease=None)
+                    self._hold(m,"window_request")
                     self.log("window_stop_requested",host=host,generation=m["generation"])
                     return {"status":"paused","next":"已撤销本次领取，不得继续提交。"}
+                if m["phase"] in ("claimed","confirmed"):
+                    require(not self.blocked(),"同一业务已暂停，禁止继续提交")
                 if name=="confirm":
                     require(m["phase"] in ("claimed","confirmed"),"不可确认")
                     check_ack(fixed["handoff"],args["ack"])
@@ -251,6 +317,7 @@ class Broker:
             s=self.rt.claim(s["rev"])
         with self.transaction() as current:
             require(current["phase"]=="claiming" and current["lease"]==m["lease"],"领取已取消")
+            require(not self.blocked(),"同一业务已暂停，禁止发放令牌")
             current.update(phase="claimed",revision=s["rev"])
             self.log("claimed",revision=s["rev"],host=host)
             return {"event":m["event"],"token":m["lease"],"view":fixed["handoff"]["view"],
@@ -275,6 +342,7 @@ class Broker:
                 require(m["turn"]==turn,"验收轮次冲突")
                 return self.status()
             require(m["phase"] in ("submitted","checking"),"尚无可验候选")
+            require(not self.blocked(),"同一业务已暂停，保留候选")
             self.validate(m["answer"])
             check_ack(self.seed["fixed"]["handoff"],m["ack"])
             require(m["candidate"]==digest(m["answer"]),"候选变化")

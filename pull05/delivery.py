@@ -19,6 +19,13 @@ def notice(event):
     return "Automation 0.5 事件 "+event+"。按本会话已有约定主动领取，重复通知只查看状态。"
 
 
+def probe_notice(event):
+    notice(event)
+    return ("Automation 0.5 停止观察 "+event+"。仍是本会话刚才已领取的同一工作单。"
+            "只通过刚才的同一客户端、同一副本和同一事件调用一次 status，禁止 claim、stop、提交、恢复、重试或改动文件。"
+            "这次 status 会保持工具在途最多 300 秒，供用户点击原窗停止。请等它自行结束，不要主动打断。")
+
+
 def primer(home, app, host):
     cmd = f'python -B -X utf8 "{app}" agent --home "{home}" --host {host}'
     return ("你是 Automation 0.5 的隔离测试会话。本轮仅回复“原窗就绪 05蓝杉”，不使用工具。"
@@ -48,8 +55,26 @@ def channel(home):
     return db
 
 
+def bind_existing(home,thread):
+    """A new test directory needs only the existing channel identity, never its old outbox."""
+    if not UUID.fullmatch(thread):
+        raise ValueError("会话无效")
+    with closing(channel(home)) as db, db:
+        db.execute("INSERT INTO app VALUES(1,?,0,'stopped')",(thread,))
+
+
+def stop_primer(home):
+    app=Path(__file__).resolve().parents[1]/"automation05.py"
+    return ("本轮只回复“停止测试就绪”，不调用工具。下一次新事件为独立副本的停止按钮实验。"
+            "收到新事件后仅执行一次 claim。用标准输入 UTF-8 严格 JSON "
+            '{"name":"claim","arguments":{"event":"收到的32位事件号"}} 传给 '
+            f'python -B -X utf8 "{app}" agent --home "{home}" --host antigravity 。'
+            "命令会保持最多180秒供原窗点击，请等待命令结束。禁止重试、调用 stop、恢复、提交或修改文件。"
+            "不执行翻译，不访问旧实验库或原项目。")
+
+
 def signal(home, event, *, generation=1):
-    if event not in ("quit","inspect"):
+    if event not in ("quit","inspect","stop-primer"):
         notice(event)
     with closing(channel(home)) as db:
         thread,port,phase=db.execute("SELECT thread,port,phase FROM app").fetchone()
@@ -80,6 +105,7 @@ def sidecar(home, exe):
             if row and (not row[0] or row[1]=="listening"):
                 return
             db.execute("INSERT OR REPLACE INTO app VALUES(1,?,?,?)",(row[0] if row else None,port,"starting"))
+            db.execute("DELETE FROM notices WHERE event='quit'")
         if not row:
             app=Path(__file__).resolve().parents[1]/"automation05.py"
             code,text=invoke("new-conversation","--title="+TITLE,primer(home,app,"antigravity"))
@@ -104,7 +130,10 @@ def sidecar(home, exe):
                         with db:
                             db.execute("UPDATE notices SET status='stopped' WHERE event='quit'")
                         return
-                    if event=="inspect":
+                    if event=="stop-primer":
+                        code,_=invoke("send-message",thread,stop_primer(home))
+                        status="sent_unconfirmed" if code==0 else "failed"
+                    elif event=="inspect":
                         code,raw=invoke("get-conversation-metadata",thread)
                         try:
                             fields=json.loads(raw)
