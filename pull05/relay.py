@@ -9,7 +9,7 @@ from kernel03.graph import digest, require
 from pull05 import queued_flow
 from pull05.broker import Broker, create, dbpath
 from pull05.events import Inbox
-from pull05.plan import active, check_binding, options, preflight, routes
+from pull05.plan import active, check_binding, options, preflight, queued_definition, routes
 from pull05.scheduler import Scheduler
 
 
@@ -134,7 +134,7 @@ def deliver(home, event, remaining):
         if _receipt(home, row):
             q.reconcile(event, row["attempt"], "delivered", "local mailbox " + event)
             return {"event": event, "delivery": {"status": "reconciled"}}
-        d = active(home, p["name"])
+        d = queued_definition(home, p)
         require(digest(d) == p["plan"], "排队后定义已变化，需人工核对，不能套用新权限")
         preflight(d, p["host"], row["trigger"], remaining)
         check_binding(home, p["host"], p["thread"])
@@ -186,7 +186,7 @@ def finish(home, event, next_target=None):
                 return q._finish(event, row["attempt"], "accepted", receipt)
             p = row["payload"]
             require(
-                p["routes"] == routes(home, d) and digest(active(home, d["name"])) == digest(d),
+                p["routes"] == routes(home, d) and digest(queued_definition(home, p)) == digest(d),
                 "后继路由或定义变化，暂停对账",
             )
             payload = {

@@ -86,6 +86,7 @@ class Inventory:
 
     name = "inventory"
     flow_path = ROOT.parent / "business05" / "inventory-flow.json"
+    legacy_graph = "aaa058c451eecf18659b512720d42a47ff2b75a159f9bd2a9265957a59c47a1e"
     claim_status = "盘点表已导入，等待按批次核对。导入回执不代表盘点完成。"
     confirm_status = "仅核对当前盘点批次，不改动库存。"
     claim_next = (

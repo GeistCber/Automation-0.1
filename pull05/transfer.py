@@ -11,10 +11,11 @@ from tempfile import TemporaryDirectory
 
 from jobs.registry import safe_home
 from kernel03.graph import digest, encode, load, require
-from pull05 import broker, ownership
+from pull05 import broker, correction, ownership
 
 
 FORMAT = "business-checkpoint-05/1"
+CORRECTED_FORMAT = "business-checkpoint-05/2"
 LIMIT = 262144
 PHASES = {"paused", "submitted", "review", "closed"}
 REASONS = {"manual_hold", "window_request", "native_interrupt", "reconcile_cancel"}
@@ -54,7 +55,7 @@ def _pack_answer(b, answer):
     return result
 
 
-def _answer(b, records):
+def _answer(b, records, binding):
     src = b.seed["fixed"]["source"]
     rows = []
     if b.business == "inventory":
@@ -72,8 +73,9 @@ def _answer(b, records):
                 )
                 out[k] = item[k][start : start + size]
             rows.append(out)
-    answer = {"attempt": src["attempt"], "batch": src["batch"]["id"], "rows": rows}
-    b.validate(answer)
+    attempt = binding.get("correction", src)["attempt"]
+    answer = {"attempt": attempt, "batch": src["batch"]["id"], "rows": rows}
+    b.validate(answer, binding)
     require(records == _pack_answer(b, answer), "材料引用不一致")
     return answer
 
@@ -174,6 +176,23 @@ def _projection(b):
             review_evidence=None,
             decision=None,
         )
+        # A pre-upgrade order could be paused before its next confirm. The delivery
+        # log stays behind, so bind that correction in the projection only.
+        if (
+            phase == "paused"
+            and m["held"] in ("ready", "claimed", "confirmed")
+            and "correction" not in m
+            and b.sql.execute("SELECT 1 FROM delivery WHERE kind='correct' LIMIT 1").fetchone()
+        ):
+            correction.revise(m, s["facts"]["request"], m["instruction"])
+        if "correction" in m:
+            # The original attempt still pins the seed. Only the revised work uses the new one.
+            correction.check(m, s["facts"]["request"])
+            data.update(format=CORRECTED_FORMAT, correction=m["correction"])
+            if m.get("retired"):
+                data["prior_attempts"] = sorted(m["retired"])
+        if m.get("obsolete_rows"):
+            data["obsolete_rows"] = m["obsolete_rows"]
         if phase == "paused":
             stop = m["stop"]
             proof = stop["proof"]
@@ -212,6 +231,7 @@ def _projection(b):
             m.get("thread"),
             m.get("turn"),
             m.get("lease"),
+            m.get("submit_token"),
             s.get("entry"),
             m.get("watch", {}).get("turn"),
             m.get("watch", {}).get("desktop_source"),
@@ -223,7 +243,7 @@ def _projection(b):
 def _validate(d):
     require(
         isinstance(d, dict)
-        and set(d)
+        and set(d) - {"correction", "obsolete_rows", "prior_attempts"}
         == {
             "format",
             "event",
@@ -249,7 +269,7 @@ def _validate(d):
             "decision",
             "progress",
         }
-        and d["format"] == FORMAT,
+        and d["format"] == (CORRECTED_FORMAT if "correction" in d else FORMAT),
         "快照格式错误",
     )
     require(
@@ -274,6 +294,43 @@ def _validate(d):
             continue
         require(HEX.fullmatch(d[key]), "摘要无效")
     _text(d["instruction"], 180)
+    if "correction" in d:
+        c = d["correction"]
+        require(
+            type(c) is dict
+            and set(c) == {"revision", "attempt", "work_hash", "instruction_hash"}
+            and type(c["revision"]) is int
+            and c["revision"] > 0
+            and re.fullmatch("[0-9a-f]{32}", c["attempt"])
+            and c["attempt"] != d["attempt"]
+            and HEX.fullmatch(c["work_hash"])
+            and c["instruction_hash"] == digest(d["instruction"]),
+            "纠正记录与工作单不符",
+        )
+    if "prior_attempts" in d:
+        ids = d["prior_attempts"]
+        require(
+            "correction" in d
+            and type(ids) is list
+            and all(
+                isinstance(item, str) and re.fullmatch(r"(?:[0-9a-f]{32}|sample)", item)
+                for item in ids
+            )
+            and d["attempt"] in ids
+            and d["correction"]["attempt"] not in ids
+            and ids == sorted(set(ids))
+            and len(ids) <= d["correction"]["revision"],
+            "历史尝试标识不符",
+        )
+    if "obsolete_rows" in d:
+        rows = d["obsolete_rows"]
+        require(
+            "correction" in d
+            and type(rows) is list
+            and rows
+            and all(type(item) is str and HEX.fullmatch(item) for item in rows),
+            "旧稿摘要格式错误",
+        )
     require(
         type(d["read_only"]) is bool and (not d["read_only"] or d["phase"] == "paused"),
         "停止实验仅允许迁移已暂停实例",
@@ -354,6 +411,7 @@ def _evidence(b, m):
         "candidate": m["candidate"],
         "handoff": m["ack"],
         "instruction": m["instruction"],
+        **({"correction": m["correction"]} if "correction" in m else {}),
         "scope": b.scope,
     }
 
@@ -396,12 +454,18 @@ def _rebuild(b, d):
             notify="imported",
             phase="ready",
         )
+        if "correction" in d:
+            m["correction"] = d["correction"]
+            m["retired"] = dict.fromkeys(d.get("prior_attempts", [d["attempt"]]))
+            if "obsolete_rows" in d:
+                m["obsolete_rows"] = d["obsolete_rows"]
+            correction.check(m, b.rt.state()["facts"]["request"])
         if d["ack"] is not None:
             ack = b.seed["fixed"]["handoff"]["expected"]
             require(digest(ack) == d["ack"], "交接基线已变")
             m["ack"] = ack
         if d["candidate"]:
-            answer = _answer(b, d["rows"])
+            answer = _answer(b, d["rows"], m)
             require(digest(answer) == d["candidate"], "候选摘要不符")
             m.update(answer=answer, candidate=d["candidate"], phase="submitted")
             ownership.reserve(b, m)

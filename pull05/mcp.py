@@ -5,64 +5,49 @@ import sys
 from copy import deepcopy
 
 from adapters.intake import ANSWER_SCHEMA
-from jobs.descartes import SCHEMA, obj
+from jobs.registry import JOBS
+from jobs.schema import TEXT, obj
 
 
 VERSIONS = ("2025-11-25", "2025-06-18")
-TEXT = {"type": "string", "minLength": 1}
-INVENTORY = obj(
-    {
-        "attempt": TEXT,
-        "batch": TEXT,
-        "rows": {"type": "array", "items": obj({"sku": TEXT, "delta": {"type": "integer"}})},
+
+
+def _tools(jobs):
+    """Offer registered contracts in order. The bound job still validates every candidate."""
+    tools = {
+        "status": ("查看事件状态，不领取任务。", obj({"event": TEXT})),
+        "claim": ("领取指定事件并读取交接记忆。", obj({"event": TEXT})),
     }
-)
-EDITION = obj(
-    {
-        "attempt": TEXT,
-        "batch": TEXT,
-        "rows": {
-            "type": "array",
-            "items": obj(
-                {
-                    "paragraph": {"type": "integer"},
-                    "latin": TEXT,
-                    "translation": TEXT,
-                    "note": TEXT,
-                    "issue": {"type": "string"},
-                }
-            ),
-        },
-    }
-)
-TOOLS = {
-    "status": ("查看事件状态，不领取任务。", obj({"event": TEXT})),
-    "claim": ("领取指定事件并读取交接记忆。", obj({"event": TEXT})),
-    "progress": (
-        "核对工作单中的一组逐字引文，只记录进度。",
-        obj(
-            {
-                "event": TEXT,
-                "token": TEXT,
-                "line": {"type": "integer"},
-                "latin": TEXT,
-                "chinese": TEXT,
-            }
-        ),
-    ),
-    "stop": (
-        "收到原窗明确停止指令时撤销本次领取，不提交候选。",
-        obj({"event": TEXT, "token": TEXT}),
-    ),
-    "confirm": (
+    lease = {"event": TEXT, "token": TEXT}
+    descriptions, progress = [], []
+    for job in jobs.values():
+        if job.progress:
+            description, fields = job.progress
+            if lease.keys() & fields.keys():
+                raise ValueError("业务进度不可覆盖领取字段")
+            schema = obj({**lease, **fields})
+            if schema not in progress:
+                descriptions.append(description)
+                progress.append(schema)
+    if progress:
+        tools["progress"] = (
+            "\n".join(descriptions),
+            progress[0] if len(progress) == 1 else {"anyOf": progress},
+        )
+    tools["stop"] = ("收到原窗明确停止指令时撤销本次领取，不提交候选。", obj(lease))
+    tools["confirm"] = (
         "复述交接记忆，通过核对后取得工作单。",
-        obj({"event": TEXT, "token": TEXT, "ack": ANSWER_SCHEMA}),
-    ),
-    "submit": (
+        obj({**lease, "ack": ANSWER_SCHEMA}),
+    )
+    answers = [job.submit for job in jobs.values()]
+    tools["submit"] = (
         "提交符合当前业务的候选，等待本地验收。",
-        obj({"event": TEXT, "token": TEXT, "answer": {"anyOf": [SCHEMA, INVENTORY, EDITION]}}),
-    ),
-}
+        obj({**lease, "answer": {"anyOf": answers}}),
+    )
+    return tools
+
+
+TOOLS = _tools(JOBS)
 
 
 def _matches(value, schema):

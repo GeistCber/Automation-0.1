@@ -18,6 +18,7 @@ from jobs.registry import (
 )
 from kernel03.graph import digest, encode, require, load
 from kernel03.runtime import Runtime, uid
+from pull05 import correction, packages
 from pull05.delivery import UUID
 
 
@@ -145,6 +146,11 @@ def create(
             return event
     if definition and definition.get("native"):
         require(schedule_attempt, "原生定义只能通过独立调度进入")
+    pin = (
+        packages.queued(home, event, schedule_attempt, adapter, limits)
+        if schedule_attempt is not None
+        else packages.bind(adapter, limits)
+    )
     queued_default = schedule_attempt is not None and flow is None
     if queued_default:
         from pull05.queued_flow import resolve
@@ -162,6 +168,8 @@ def create(
     # The original bilingual adapter includes the default flow in its stop scope.
     scope = adapter.scope(seed, digest(flow)) if queued_default else adapter.scope(seed)
     seed.update(delivery05=limits, business05=business, scope05=scope)
+    if pin:
+        seed["package05"] = pin
     if definition is not None:
         require(
             type(definition) is dict and definition.get("business") == business, "业务与定义不一致"
@@ -175,6 +183,8 @@ def create(
         db.control("resume")
         s = adapter.prepare(db)
         require(_effect(bound, s) == "model" and s["pending"]["status"] == "ready", "工作单未就绪")
+        if pin:
+            adapter.check_request(seed, s["facts"]["request"])
         _check_limits(adapter, seed, host, instruction, s["facts"]["request"])
         db.db.executescript("""
           CREATE TABLE binding(one INTEGER PRIMARY KEY CHECK(one=1),body TEXT NOT NULL);
@@ -238,6 +248,22 @@ class Broker:
                 "调度库缺失或非独立文件",
             )
             self.sql.execute("ATTACH DATABASE ? AS schedule", (str(path),))
+
+    def ensure_package(self):
+        """Keep stop/status accessible even when an installed release is missing."""
+        pin = self.seed.get("package05")
+        if not pin and not getattr(self.adapter, "catalog", None):
+            return
+        try:
+            packages.bind(self.adapter, self.rules, pin, legacy=True)
+            self.adapter.check_request(self.seed, self.rt.state()["facts"]["request"])
+        except packages.Unavailable as exc:
+            if self.scheduled and not self.sql.in_transaction:
+                from pull05.scheduler import Scheduler
+
+                with Scheduler(self.home) as queue:
+                    queue.hold(self.seed["definition05"]["name"], "wait", str(exc))
+            raise
 
     def check_schedule(self, m, *, initial=None):
         """BEGIN IMMEDIATE holds the attached scheduler through notify/claim changes."""
@@ -335,6 +361,9 @@ class Broker:
             stop=descriptor,
             pending_before=s["pending"]["status"],
         )
+        m.pop("submit_token", None)
+        if "retired" in m:
+            m["retired"] = dict.fromkeys(m["retired"])
         s["pending"]["status"] = "held"
         s.update(mode="paused", reason=reason, last_stop=descriptor)
         self.rt._append(s, "pause", descriptor)
@@ -417,7 +446,9 @@ class Broker:
             return True
 
     @contextmanager
-    def transaction(self):
+    def transaction(self, *, check_package=False):
+        if check_package:
+            self.ensure_package()
         with self.sql:
             self.sql.execute("BEGIN IMMEDIATE")
             m = self.meta()
@@ -443,6 +474,7 @@ class Broker:
             "revision": s["rev"],
             "batch": self.seed["base"]["batch"]["id"],
             "business": self.business,
+            **({"correction": m["correction"]} if "correction" in m else {}),
             "events": [r[0] for r in self.sql.execute("SELECT kind FROM delivery ORDER BY seq")],
         }
 
@@ -476,6 +508,7 @@ class Broker:
         The local mailbox participates in the transaction. An external reply can
         update notification state only while its generation is still current.
         """
+        self.ensure_package()
         with self.transaction() as m:
             if self.blocked() or m["phase"] != "ready" or m["notify"] != "pending":
                 return {"status": "suppressed"}
@@ -500,6 +533,8 @@ class Broker:
 
     def control(self, op: str, *, text="", host=None, thread=None):
         """Apply an operator pause, correction or resume under the binding transaction."""
+        if op in ("correct", "resume"):
+            self.ensure_package()
         with self.transaction() as m:
             if op == "pause":
                 require(
@@ -569,7 +604,8 @@ class Broker:
                     m.pop("worker_mode", None)
                     if text:
                         require(len(text) <= 180, "恢复指令过长")
-                        m["instruction"] = text
+                        if text != m["instruction"]:
+                            correction.revise(m, self.rt.state()["facts"]["request"], text)
                     _check_limits(
                         self.adapter,
                         self.seed,
@@ -584,14 +620,21 @@ class Broker:
                 _check_limits(
                     self.adapter, self.seed, m["host"], text, self.rt.state()["facts"]["request"]
                 )
-                m.update(instruction=text, phase="claimed")
+                correction.revise(m, self.rt.state()["facts"]["request"], text)
+                m["phase"] = "claimed"
             else:
                 raise ValueError("控制命令无效")
-            self.log(op, generation=m["generation"], instruction=m["instruction"])
+            self.log(
+                op,
+                generation=m["generation"],
+                instruction=m["instruction"],
+                **({"correction": m["correction"]} if "correction" in m else {}),
+            )
         return self.status()
 
     def audit(self):
         """Check that the execution state still matches its recorded evidence."""
+        self.ensure_package()
         audit = self.rt.audit()
         m = self.meta()
         s = self.rt.state()
@@ -607,8 +650,10 @@ class Broker:
                 "停止状态不一致",
             )
         self.check_material()
+        if "correction" in m:
+            correction.check(m, s["facts"]["request"])
         if "answer" in m:
-            self.validate(m["answer"])
+            self.validate(m["answer"], m)
             self.adapter.check_ack(self.seed["fixed"]["handoff"], m["ack"])
             require(digest(m["answer"]) == m["candidate"], "本地候选已变化")
         if m["phase"] in ("review", "closed"):
@@ -703,6 +748,8 @@ class Broker:
         issues work, then recheck the lease before exposing its token to the caller.
         """
         require(args["event"] == self.meta()["event"], "错误事件")
+        if name not in ("stop", "status"):
+            self.ensure_package()
         with self.transaction() as binding:
             require(host == binding["host"] and thread == binding["thread"], "非绑定会话")
             if name == "status":
@@ -717,11 +764,41 @@ class Broker:
                 self.check_schedule(binding)
                 check_active(self, binding)
 
-            if name != "claim":
+            if name == "claim":
+                state = self._begin_claim(binding, worker_mode)
+            elif name not in ("confirm", "submit") or not self._stale_request(binding, name, args):
                 return self._handle_lease_command(binding, name, args)
-            state = self._begin_claim(binding, worker_mode)
 
+        # A rejected stale request must still commit its revocation / draft fingerprint.
+        require(name == "claim", "提交令牌失效，纠正后须重新确认并核对答复")
         return self._finish_claim(binding, state)
+
+    def _stale_request(self, binding, name, args):
+        if binding["phase"] not in ("claimed", "confirmed"):
+            return False
+        # Pre-upgrade work orders recorded the correction in delivery only.
+        # Never reissue or mutate a previously stored candidate.
+        legacy = (
+            "correction" not in binding
+            and binding["lease"]
+            and secrets.compare_digest(binding["lease"], args["token"])
+            and self.sql.execute("SELECT 1 FROM delivery WHERE kind='correct' LIMIT 1").fetchone()
+        )
+        if legacy:
+            correction.revise(binding, self.rt.state()["facts"]["request"], binding["instruction"])
+            binding["phase"] = "claimed"
+            self.log("correction_bound", correction=binding["correction"])
+        if name != "submit":
+            return False
+        obsolete = (
+            "correction" in binding
+            and getattr(self.adapter, "reject_obsolete_drafts", False)
+            and not self.blocked()
+            and not self.read_only(binding)
+            and len(encode(args["answer"]).encode()) <= self.rules["max_response_bytes"]
+            and correction.obsolete(binding, args, self.seed["base"]["batch"]["id"])
+        )
+        return legacy or obsolete
 
     def _begin_claim(self, binding: dict, worker_mode: str | None) -> dict:
         """Reserve this scope and lease in the caller's transaction."""
@@ -813,7 +890,8 @@ class Broker:
     def _handle_lease_command(self, binding: dict, name: str, args: dict) -> dict:
         """Authorize changes under the same write lock as the command itself."""
         lease = binding["lease"]
-        require(lease and secrets.compare_digest(lease, args["token"]), "令牌失效")
+        key = binding.get("submit_token") if name == "submit" and "correction" in binding else lease
+        require(lease and key and secrets.compare_digest(key, args["token"]), "令牌失效")
         if name == "stop":
             require(binding["phase"] in ("claimed", "confirmed"), "当前不可撤销")
             self._hold(binding, "window_request")
@@ -838,8 +916,6 @@ class Broker:
         self.adapter.check_ack(handoff, args["ack"])
         self.check_material()
         binding.update(phase="confirmed", ack=args["ack"])
-        self.log("confirmed", ack=digest(args["ack"]))
-
         definition = self.seed.get("definition05")
         response = {
             "current_status": self.adapter.confirm_status,
@@ -848,12 +924,20 @@ class Broker:
             "predecessor": self.seed.get("predecessor"),
             "instruction": binding["instruction"],
             "prior_open_questions": self.seed["issues"],
-            "work": self.rt.state()["facts"]["request"]["prompt"],
+            "work": correction.check(binding, self.rt.state()["facts"]["request"]),
+            **correction.issue(binding, self.read_only(binding)),
             "next": self.adapter.confirm_next(self.read_only(binding)),
         }
         if definition:
             byte_count = len(encode([handoff["view"], response]).encode())
             require(byte_count <= self.rules["max_request_bytes"], "交接和工作材料合计超出预算")
+        receipt = {}
+        if "correction" in binding:
+            public = {k: v for k, v in response.items() if k != "submit_token"}
+            receipt = dict(
+                correction=binding["correction"], material=digest([handoff["view"], public])
+            )
+        self.log("confirmed", ack=digest(args["ack"]), **receipt)
         return response
 
     def _record_progress(self, binding: dict, args: dict) -> dict:
@@ -916,9 +1000,14 @@ class Broker:
             and len(encode(answer).encode()) <= self.rules["max_response_bytes"],
             "未确认或超出预算",
         )
-        self.validate(answer)
+        self.validate(answer, binding)
         binding.update(phase="submitted", candidate=digest(answer), answer=answer)
-        self.log("stored", candidate=binding["candidate"], host=binding["host"])
+        self.log(
+            "stored",
+            candidate=binding["candidate"],
+            host=binding["host"],
+            **({"correction": binding["correction"]} if "correction" in binding else {}),
+        )
         return {
             "status": "stored",
             "candidate": binding["candidate"],
@@ -928,9 +1017,15 @@ class Broker:
     def check_material(self):
         return self.adapter.check(self.home, self.seed)
 
-    def validate(self, answer):
+    def validate(self, answer, binding=None):
         job = self.check_material()
         source = self.seed["fixed"]["source"]
+        answer = correction.for_validation(
+            self.meta() if binding is None else binding,
+            self.rt.state()["facts"]["request"],
+            answer,
+            source,
+        )
         self.adapter.validate(job, source, answer)
 
     def _proof(self, m, evidence):
@@ -955,11 +1050,13 @@ class Broker:
             "transport": {"observation": m["turn"], "channel": channel, "event": m["event"]},
             "handoff": m["ack"],
             "instruction": m["instruction"],
+            **({"correction": m["correction"]} if "correction" in m else {}),
             "generation": m["generation"],
         }
 
     def verify(self, thread, turn):
         """Require operator evidence on a desktop or a distinct local computation receipt."""
+        self.ensure_package()
         with self.transaction() as m:
             require(
                 not m.get("transfer05", {}).get("unverified"),
@@ -971,7 +1068,7 @@ class Broker:
                 return self.status()
             require(m["phase"] in ("submitted", "checking"), "尚无可验候选")
             require(not self.blocked(), "同一业务已暂停，保留候选")
-            self.validate(m["answer"])
+            self.validate(m["answer"], m)
             self.adapter.check_ack(self.seed["fixed"]["handoff"], m["ack"])
             require(m["candidate"] == digest(m["answer"]), "候选变化")
             if m["phase"] == "submitted":

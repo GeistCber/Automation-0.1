@@ -106,7 +106,9 @@ def stop_primer(home: Path) -> str:
 def packet(b, m: dict) -> str:
     """No translation material, lease, reference solution or approval in the wake message."""
     path = b.home.as_posix()
-    app = (Path(__file__).resolve().parents[1] / "automation05.py").as_posix()
+    app = m.get("native_link", {}).get(
+        "client_app", (Path(__file__).resolve().parents[1] / "automation05.py").as_posix()
+    )
     python = m.get("native_link", {}).get("client_python", Path(sys.executable).as_posix())
     require(
         not any(c in value for c in ("'", "\r", "\n") for value in (path, app, python)),

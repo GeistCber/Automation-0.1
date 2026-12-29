@@ -85,7 +85,7 @@ def _sidecar(home, thread):
 
 def take(home, event, host, thread, *, root=None, source=None, project=None):
     """One-use output. Losing the handoff requires reconciliation, never a second send."""
-    with closing(Broker(home, event)) as b, b.transaction() as m:
+    with closing(Broker(home, event)) as b, b.transaction(check_package=True) as m:
         _eligible(b, m)
         live = b.sql.execute(
             "SELECT state,expires FROM schedule.presence WHERE target=?", (thread,)
@@ -112,6 +112,7 @@ def take(home, event, host, thread, *, root=None, source=None, project=None):
             "prompt_hash": digest(prompt),
             "source": source,
             "client_python": Path(sys.executable).as_posix(),
+            "client_app": (Path(__file__).resolve().parents[1] / "automation05.py").as_posix(),
             "started": time.time(),
             **native_proof.pin(path),
         }
@@ -133,7 +134,7 @@ def take(home, event, host, thread, *, root=None, source=None, project=None):
 def consume(home, thread, key):
     """Called by the pre-bound Antigravity Sidecar. A crash after this point is uncertain."""
     _, event, gen = key.split("/")
-    with closing(Broker(home, event)) as b, b.transaction() as m:
+    with closing(Broker(home, event)) as b, b.transaction(check_package=True) as m:
         _eligible(b, m)
         link, prompt = _bound(b, m)
         live = b.sql.execute(
@@ -281,7 +282,7 @@ def pump(home, host, thread, *, remaining=None, expected=None, **binding):
             p.get("kind") == "pull"
             and p.get("host") == host
             and p.get("thread") == thread
-            and plan.active(home, p["name"]).get("native"),
+            and plan.queued_definition(home, p).get("native"),
             "通道未获授权",
         )
         if row["hold"]:
@@ -296,6 +297,9 @@ def pump(home, host, thread, *, remaining=None, expected=None, **binding):
         if not isinstance(delivery, dict):
             return {"event": event, "status": delivery}
     with closing(Broker(home, event)) as b:
+        b.ensure_package()
+        definition = b.seed["definition05"]
+        require(digest(definition) == p["plan"], "原生工作单与排队定义不符")
         m = b.meta()
     if m.get("native_link"):
         return reconcile(home, event)
@@ -315,7 +319,7 @@ def pump(home, host, thread, *, remaining=None, expected=None, **binding):
     if not present or present[0] != "online" or present[1] <= time.time():
         return {"status": "offline_or_busy"}
     plan.preflight(
-        plan.active(home, p["name"]),
+        definition,
         host,
         row["trigger"] if m["generation"] == 1 else "manual",
         remaining,
@@ -424,6 +428,7 @@ def trace(home, first):
                 "hold": row["hold"],
                 "parent": (row["parent"] or "")[:12],
                 "successor": (row["child"] or "")[:12],
+                **({"package05": p["package05"]} if "package05" in p else {}),
             }
             if dbpath(home, event).exists():
                 with closing(Broker(home, event)) as b:

@@ -25,6 +25,8 @@ def legacy_issue(home):
 
 
 class Translation:
+    reject_obsolete_drafts = True
+    legacy_graph = "668be7880d1c7cf4cdbd2b5014fe3e5df680d6ca226dac3b8d69e61cd6f5cb00"
     name = "translation"
     flow_path = ROOT / "review.json"
     check_ack = staticmethod(check_ack)

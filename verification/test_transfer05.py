@@ -10,6 +10,7 @@ from unittest import TestCase
 from actions04.host import ROOT
 from kernel03.graph import digest, load
 from pull05 import broker, ownership, plan, transfer
+from pull05.exercise import count, receive
 from verification import test_broker05 as fixture
 
 
@@ -100,6 +101,9 @@ class TransferTest(TestCase):
             {"source": "codex.Interrupt", "turn": "private-turn", "reason": "interrupted"},
         )
         x = self.roundtrip()
+        snapshot = load(self.file)
+        self.assertEqual(snapshot["format"], "business-checkpoint-05/1")
+        self.assertNotIn("correction", snapshot)
         for secret in (
             SOURCE,
             TARGET,
@@ -132,6 +136,64 @@ class TransferTest(TestCase):
         with self.assertRaises(ValueError):
             y.handle("confirm", {"event": self.event, "token": token}, "antigravity", TARGET)
         y.audit()
+
+    def test_corrected_pause_rebind_preserves_work_but_not_submit_permission(self):
+        lease, confirm = receive(self.b)
+        original = count(confirm())
+        self.b.control("correct", text="重新核对两项差异")
+        revised = confirm()
+        self.b.control("pause")
+        x = self.roundtrip()
+        snapshot = load(self.file)
+        for secret in (lease, revised["submit_token"], "submit_token"):
+            self.assertNotIn(secret, self.file.read_text("utf8"))
+        self.assertEqual(snapshot["format"], "business-checkpoint-05/2")
+        self.assertEqual(snapshot["correction"], self.b.meta()["correction"])
+        self.assertTrue(x.blocked())
+        x.control("resume")
+        _, reconfirm = receive(x)
+        resumed = reconfirm()
+        self.assertEqual(resumed["instruction"], revised["instruction"])
+        self.assertEqual(resumed["work"], revised["work"])
+        fresh = resumed["submit_token"]
+        self.assertNotEqual(fresh, revised["submit_token"])
+
+        def submit(token, answer):
+            args = dict(event=self.event, token=token, answer=answer)
+            return x.handle("submit", args, "antigravity", TARGET)
+
+        answer = count(resumed)
+        with self.assertRaises(ValueError):
+            submit(revised["submit_token"], answer)
+        with self.assertRaises(ValueError):
+            submit(fresh, original)
+        self.assertEqual(submit(fresh, answer)["status"], "stored")
+        self.assertEqual(submit(fresh, answer)["status"], "duplicate")
+        x.audit()
+
+    def test_invalid_correction_not_published_even_with_matching_file_digest(self):
+        self.confirm()
+        self.b.control("correct", text="复核差异")
+        self.b.control("pause")
+        self.export()
+        data = load(self.file)
+        for change in (
+            {"format": "business-checkpoint-05/1"},
+            {"instruction": "不同的指令"},
+            {"correction": {**data["correction"], "submit_token": "forbidden"}},
+            {"correction": {**data["correction"], "work_hash": digest("altered")}},
+            {"obsolete_rows": []},
+            {"obsolete_rows": ["not-a-digest"]},
+            {"prior_attempts": [data["correction"]["attempt"]]},
+        ):
+            with self.subTest(change=change):
+                altered = {**data, **change}
+                self.file.write_text(json.dumps(altered), encoding="utf8")
+                self.sha = digest(altered)
+                with self.assertRaises(ValueError):
+                    self.restore()
+                self.assertFalse(broker.dbpath(self.dst, self.event).exists())
+                self.assertFalse((self.dst / "stops05.sqlite3").exists())
 
     def test_submitted_requires_original_verification(self):
         old = self.submit()
@@ -327,6 +389,89 @@ class TranslationTransferTest(TestCase):
         c.b.verify(SOURCE, "private-translation-turn")
         x = self.move()
         self.assertEqual(x.meta()["answer"], c.answer)
+        x.audit()
+
+    def move_legacy_correction(self, *, submitted):
+        c = self.case
+        c.confirmed()
+        # Old orders retained the same attempt after a correction and reconfirmation.
+        with c.b.transaction() as m:
+            m["instruction"] = "保留尚未解决的疑点"
+            c.b.log("correct", generation=m["generation"], instruction=m["instruction"])
+            c.b.log("confirmed", ack=digest(c.ack))
+            if submitted:
+                c.b._submit(m, {"answer": c.answer})
+        c.b.control("pause")
+        source = c.b.meta()
+        x = self.move()
+        self.assertEqual(c.b.meta(), source)
+        self.assertTrue(x.blocked())
+        x.control("resume")
+        return x
+
+    def test_legacy_pending_correction_binds_before_the_delivery_log_is_left_behind(self):
+        x = self.move_legacy_correction(submitted=False)
+        _, confirm = receive(x)
+        current = confirm()
+        self.assertEqual(current["instruction"], "保留尚未解决的疑点")
+        self.assertEqual(x.meta()["correction"]["revision"], 1)
+        args = dict(event=self.case.event, token=current["submit_token"], answer=self.case.answer)
+        with self.assertRaises(ValueError):
+            x.handle("submit", args, "antigravity", TARGET)
+        args["answer"] = {**self.case.answer, "attempt": current["correction"]["attempt"]}
+        with self.assertRaisesRegex(ValueError, "旧稿"):
+            x.handle("submit", args, "antigravity", TARGET)
+        x.audit()
+
+    def test_legacy_stored_correction_preserves_the_original_candidate(self):
+        x = self.move_legacy_correction(submitted=True)
+        self.assertEqual(x.meta()["phase"], "submitted")
+        self.assertNotIn("correction", x.meta())
+        self.assertEqual(x.meta()["answer"], self.case.answer)
+        self.assertEqual(x.meta()["candidate"], digest(self.case.answer))
+        x.audit()
+
+    def test_corrected_translation_review_retains_revised_candidate_and_evidence(self):
+        c = self.case
+        token = c.confirmed()
+        c.b.control("correct", text="保留原文疑点")
+        current = c.call("confirm", token=token, ack=c.ack)
+        revision = c.b.meta()["correction"]
+        row = {**c.answer["rows"][0], "note": "原文只有一个示例，疑点保留至获得段落上下文后复核。"}
+        answer = {**c.answer, "attempt": revision["attempt"], "rows": [row]}
+        c.call("submit", token=current["submit_token"], answer=answer)
+        c.b.verify(SOURCE, "private-translation-turn")
+        x = self.move()
+        self.assertNotIn(current["submit_token"], (c.home / "export.json").read_text("utf8"))
+        self.assertEqual(x.meta()["answer"], answer)
+        self.assertEqual(x.meta()["candidate"], digest(answer))
+        self.assertEqual(x.rt.state()["facts"]["evidence"]["correction"], revision)
+        x.decide(x.rt.state()["entry"], "approve")
+        x.audit()
+
+    def test_rebinding_keeps_old_translation_blocked_even_with_current_attempt(self):
+        c = self.case
+        token = c.confirmed()
+        c.b.control("correct", text="具体说明缺少哪种语境")
+        c.call("confirm", token=token, ack=c.ack)
+        with self.assertRaises(ValueError):
+            c.call("submit", token=token, answer=c.answer)
+        c.b.control("pause")
+        x = self.move()
+        self.assertTrue(x.meta()["obsolete_rows"])
+        self.assertEqual(x.meta()["obsolete_rows"], c.b.meta()["obsolete_rows"])
+        self.assertNotIn(c.answer["rows"][0]["note"], (c.home / "export.json").read_text("utf8"))
+        x.control("resume")
+        _, confirm = receive(x)
+        current = confirm()
+        args = dict(event=c.event, token=current["submit_token"])
+        replay = {**c.answer, "attempt": x.meta()["correction"]["attempt"]}
+        with self.assertRaises(ValueError):
+            x.handle("submit", dict(args, answer=replay), "antigravity", TARGET)
+        note = "缺少前后命题之间的推理语境，无法确定译文是否准确。"
+        revised = {**replay, "rows": [{**replay["rows"][0], "note": note}]}
+        result = x.handle("submit", dict(args, answer=revised), "antigravity", TARGET)
+        self.assertEqual(result["status"], "stored")
         x.audit()
 
     def test_review_only_survives_pause_and_rebind(self):

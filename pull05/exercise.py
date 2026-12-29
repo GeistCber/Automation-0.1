@@ -91,7 +91,7 @@ def demo():
             reply = confirm()
             require(reply["instruction"] == report["corrected"], "纠正丢失")
             answer = count(reply)
-            req = {"event": event, "token": token, "answer": answer}
+            req = {"event": event, "token": reply.get("submit_token", token), "answer": answer}
 
             def submit():
                 return mcp.call(lambda n, a: b.handle(n, a, "antigravity", SECOND), "submit", req)

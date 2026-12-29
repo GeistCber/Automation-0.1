@@ -82,6 +82,7 @@ def run(home, event, thread, mode):
             request = b.handle("confirm", {**args, "ack": ack}, "local-count", thread)
             material = json.loads(request["work"].splitlines()[-1])
             answer = invoke(material) if mode == "invoke" else worker.compute(material)
+            args["token"] = request.get("submit_token", args["token"])
             b.handle("submit", {**args, "answer": answer}, "local-count", thread)
             m = b.meta()
         require(

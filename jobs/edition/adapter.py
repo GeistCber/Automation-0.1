@@ -13,6 +13,8 @@ from jobs.review03 import archive
 from jobs.translation import Translation
 from kernel03.graph import digest, encode, load, require, validate
 from kernel03.runtime import Runtime, uid
+from pull05 import packages
+from jobs.edition.releases import CATALOG
 
 
 SCOPES = ((84, 85), (86, 87))
@@ -417,6 +419,9 @@ def _review_row(material, row):
 class Edition:
     """Prepare a bounded source batch and validate a candidate before human review."""
 
+    reject_obsolete_drafts = True
+    legacy_graph = "7206699fb0fb95c82d117369bbe6de8527973d9856fc2f5e2e328ba80a43afb5"
+    catalog = CATALOG
     name = "edition"
     flow_path = ROOT.parent / "business05" / "edition-flow.json"
     claim_status = "只在工作副本逐段译校。此前引文命中与译稿合入分开记录。"
@@ -503,27 +508,25 @@ class Edition:
         validate(flow, contract)
         return {**seed, "contract": contract, "packages": {"human.review": human}, "protocol": 1}
 
-    @staticmethod
-    def prepare(rt):
+    def use_package(self, manifest):
+        rules = manifest["prompt"]
+        require(isinstance(rules, str) and rules and "\n" not in rules, "译校指令格式错误")
+        self.rules = rules
+
+    def render(self, source):
+        return self.rules + "\n" + encode({**source, "batch": source["batch"]["id"]})
+
+    def check_request(self, seed, request):
+        if request["prompt"] != self.render(seed["fixed"]["source"]):
+            raise packages.Unavailable("扩展与工作单原始材料不匹配，保留原单待核")
+
+    def prepare(self, rt):
+        if not hasattr(self, "rules"):
+            packages.bind(self, {}, legacy=True)
+
         def request(action, seed, facts, token):
             require(action == "edition.prepare", "译校须先准备本批底本")
-            source = seed["fixed"]["source"]
-            work = {**source, "batch": source["batch"]["id"]}
-            rules = (
-                "按 AT VII 拉丁文本逐段重译并核校，保留原文语气、逻辑和术语。rows 是本批完整段落，"
-                "pdf_lines 为物理页、起行、止行。"
-                "pairs 是异版 D054 辅助对照，不照抄，不把 PA 页码带入译文。"
-                "apparatus 是页底校记的原始 OCR，可能有错行。不要译入正文或作为正文引文。"
-                "检查段界、论证与否定的范围、代词指向、术语复现，说明译法差异。"
-                "有证据的异文、互见和版次信息可作译注，出处或字形不清时记入疑点。"
-                "cursor 始终指冻结书稿 §83，previous 是本批前一段。不得推断已经复查其他底本或原印。"
-                '正文每段只交 XML 片段，允许 <i>强调</i>、<br/>、<fn n="译注">译注…</fn>。'
-                "§84 用 <i>小标题</i>，§85 是整段；§86 合并辅助行 8–11 为一段，"
-                "§87 按底本在正文中间且仅一次插入 " + PAGE + "，其余段不加页标。"
-                "编号证据不清，须在 §87 的 issue 明示编号待核，不擅自定号。只做本批，不翻译 §88。"
-                "§84–87 正文分别至少 3、20、90、60 个汉字，译注不计入正文。"
-            )
-            return {"request": {"prompt": rules + "\n" + encode(work)}}
+            return {"request": {"prompt": self.render(seed["fixed"]["source"])}}
 
         return rt.step(request)
 

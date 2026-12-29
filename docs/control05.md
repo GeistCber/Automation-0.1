@@ -33,7 +33,7 @@ python -B -X utf8 automation05.py report --home $lab --event $event
 | 实例 | `native05-*.sqlite3`、`stops05.sqlite3` | 冻结定义、交接、候选、暂停与副本成果。跨目录续接使用[受限快照](transfer05.md)。不能直接把这些库当可移植凭据包。 |
 | 本机 | `definitions05.sqlite3`、`scheduler05.sqlite3`、`inbox05.sqlite3` | 绑定实际宿主、会话和副本工作区。换环境后显式重绑。默认不向任意原生会话发送消息。 |
 
-更改定义前用 `plan show --home $lab --name count-worker` 取得旧摘要。编辑项目定义的副本，提高 version 后执行 `plan install --home $lab --definition $newFile --expected $oldDigest`。同名业务不能改变类型。新单使用新版，已有工作单保留原有权限和图。排队后尚未生成工作单的事件遇到定义变化将等待核对。旧单原地任意换图尚未在该入口验证。
+更改定义前用 `plan show --home $lab --name count-worker` 取得旧摘要。编辑项目定义的副本，提高 version 后执行 `plan install --home $lab --definition $newFile --expected $oldDigest`。同名业务不能改变类型。新单使用新版，已有工作单保留原有权限和图。带 `package05` 的排队单按摘要读取原定义。未绑定包的旧事件在定义变化后仍须人工核对。见[指令纠正和版本选择](revision05.md)。
 
 ## 排队期间怎样保留流程版本
 

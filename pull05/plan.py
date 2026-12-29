@@ -8,7 +8,7 @@ from pathlib import Path
 import sqlite3
 
 from kernel03.graph import digest, encode, load, require, valid
-from jobs.registry import adapter_for, safe_home
+from jobs.registry import adapter_for, allows_local_modes, safe_home
 
 
 LIMITS = ("max_rows", "max_request_bytes", "max_response_bytes", "max_claims")
@@ -45,7 +45,7 @@ def check(d):
     if "local_modes" in d:
         modes = d["local_modes"]
         require(
-            d["business"] == "inventory"
+            allows_local_modes(d["business"])
             and type(modes) is list
             and modes
             and all(m in ("pull", "invoke") for m in modes)
@@ -206,6 +206,20 @@ def active(home, name):
 
 def options(d):
     return dict(business=d["business"], rules=rules_for(d), definition=d, flow=graph_for(d))
+
+
+def queued_definition(home, payload):
+    """Only package-bound events can resolve an older installed definition by digest."""
+    if "package05" not in payload:
+        return active(home, payload["name"])
+    with closing(_db(home)) as db:
+        row = db.execute(
+            "SELECT body FROM plans WHERE name=? AND hash=?", (payload["name"], payload["plan"])
+        ).fetchone()
+    require(row, "原定义缺失，保留排队工作单待核")
+    d = check(json.loads(row[0]))
+    require(digest(d) == payload["plan"] and d["name"] == payload["name"], "原定义摘要不符")
+    return d
 
 
 def _workspace(home, cwd):

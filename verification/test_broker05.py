@@ -224,9 +224,107 @@ class BrokerTest(TestCase):
             self.call("submit", token=token, answer=self.answer)
         order = self.call("confirm", token=token, ack=self.ack)
         self.assertEqual(order["instruction"], "保留原拼写")
-        self.call("submit", token=token, answer=self.answer)
+        permit = order["submit_token"]
+        with self.assertRaisesRegex(ValueError, "失效"):
+            self.call("submit", token=token, answer=self.answer)
+        with self.assertRaisesRegex(ValueError, "纠正"):
+            self.call("submit", token=permit, answer=self.answer)
+        revised = {**self.answer, "attempt": order["correction"]["attempt"]}
+        with self.assertRaisesRegex(ValueError, "旧稿"):
+            self.call("submit", token=permit, answer=revised)
+        revised["rows"][0]["note"] += " "
+        with self.assertRaisesRegex(ValueError, "旧稿"):
+            self.call("submit", token=permit, answer=revised)
+        revised["rows"][0]["note"] = "已按新要求重新核对原拼写，证据仍然不足。"
+        self.call("submit", token=permit, answer=revised)
         self.b.verify(THREAD, "observed-turn")
+        self.assertEqual(self.b.rt.state()["facts"]["evidence"]["correction"], order["correction"])
         self.assertEqual(self.b.rt.state()["facts"]["evidence"]["instruction"], "保留原拼写")
+
+    def test_pre_upgrade_correction_cannot_revive_a_confirmed_permit(self):
+        token = self.confirmed()
+        # Earlier databases kept the same ack and lease after a second confirm.
+        with self.b.transaction() as m:
+            m["instruction"] = "复查拼写。"
+            self.b.log("correct", generation=1, instruction=m["instruction"])
+            self.b.log("confirmed", ack=digest(self.ack))
+        with self.assertRaisesRegex(ValueError, "失效"):
+            self.call("submit", token=token, answer=self.answer)
+        self.b = self.open_broker()
+        self.assertEqual(self.b.status()["phase"], "claimed")
+        self.assertNotIn("ack", self.b.meta())
+        reply = self.call("confirm", token=token, ack=self.ack)
+        self.assertEqual(reply["correction"]["revision"], 1)
+        self.assertNotEqual(reply["submit_token"], token)
+        self.assertNotIn(reply["submit_token"], repr(self.b.status()))
+        self.assertNotIn(reply["submit_token"], repr(self.b.audit()))
+        self.assertNotIn(
+            reply["submit_token"], repr(self.b.sql.execute("SELECT * FROM delivery").fetchall())
+        )
+
+    def test_prior_generation_cannot_edit_replay_history(self):
+        token = self.confirmed()
+        self.b.control("correct", text="保留异文")
+        prior = self.call("confirm", token=token, ack=self.ack)
+        self.b.control("pause")
+        self.b.control("resume", text="重查异文来源")
+        grant = self.call("claim")["token"]
+        fresh = self.call("confirm", token=grant, ack=self.ack)
+        self.assertEqual(fresh["correction"]["revision"], 2)
+        before = self.b.meta()
+        with self.assertRaisesRegex(ValueError, "失效"):
+            self.call("submit", token=token, answer=self.answer)
+        self.assertEqual(self.b.meta(), before)
+        stale = {**self.answer, "attempt": prior["correction"]["attempt"]}
+        with self.assertRaisesRegex(ValueError, "纠正"):
+            self.call("submit", token=fresh["submit_token"], answer=stale)
+        rewrapped = {**self.answer, "attempt": fresh["correction"]["attempt"]}
+        with self.assertRaisesRegex(ValueError, "旧稿"):
+            self.call("submit", token=fresh["submit_token"], answer=rewrapped)
+
+    def test_correction_and_old_submit_cannot_both_commit(self):
+        token = self.confirmed()
+        gate = Barrier(2, timeout=10)
+
+        def race(correct):
+            with closing(broker.Broker(self.home, self.event)) as b:
+                gate.wait()
+                try:
+                    if correct:
+                        b.control("correct", text="复查拼写")
+                    else:
+                        args = {"event": self.event, "token": token, "answer": self.answer}
+                        b.handle("submit", args, CODEX, THREAD)
+                    return True
+                except ValueError:
+                    return False
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            corrected, stored = pool.map(race, [True, False])
+        self.assertNotEqual(corrected, stored)
+        m = self.b.meta()
+        self.assertEqual("candidate" in m, stored)
+        self.assertEqual("correction" in m, corrected)
+        self.assertEqual(m["phase"], "claimed" if corrected else "submitted")
+
+    def test_correction_rollback_and_retry_cannot_restore_first_permit(self):
+        token = self.confirmed()
+        self.b.control("correct", text="核对原拼写")
+        first = self.call("confirm", token=token, ack=self.ack)
+        self.b.control("correct", text="核对原拼写")
+        with self.assertRaises(ValueError):
+            self.call("confirm", token=token, ack={**self.ack, "revision": 0})
+        self.assertNotIn("submit_token", self.b.meta())
+        self.assertNotIn("ack", self.b.meta())
+        second = self.call("confirm", token=token, ack=self.ack)
+        self.assertNotEqual(first["submit_token"], second["submit_token"])
+        self.assertNotEqual(first["work"], second["work"])
+        with self.b.transaction() as m:
+            m["instruction"] = "擅自改写"
+        with self.assertRaisesRegex(ValueError, "签发版本"):
+            self.b.audit()
+        with self.assertRaisesRegex(ValueError, "签发版本"):
+            self.call("confirm", token=token, ack=self.ack)
 
     def test_duplicate_conflict_and_human_review_boundary(self):
         token = self.confirmed()

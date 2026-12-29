@@ -61,8 +61,9 @@ def check(source):
             first.control("pause")
         path = root / "snapshot.json"
         old = transfer.export_snapshot(a, event, path)
+        portable = path.read_text("utf-8")
         require(
-            all(v not in path.read_text("utf-8") for v in (token, FIRST, SECOND, str(a))),
+            all(v not in portable for v in (token, details["submit_token"], FIRST, SECOND, str(a))),
             "不应携带本机信息",
         )
         transfer.restore_snapshot(
@@ -83,6 +84,7 @@ def check(source):
             received = confirm()
             require(
                 fresh != token
+                and received["submit_token"] != details["submit_token"]
                 and received["instruction"] == details["instruction"]
                 and received["terms"] == details["terms"]
                 and received["work"] == details["work"]
