@@ -4,7 +4,7 @@ import os
 import re
 from pathlib import Path
 
-from pull05.delivery import UUID, notice, probe_notice
+from pull05.delivery import UUID, notice, probe_notice, second_reading, desktop_followup, desktop_reading
 
 
 def resolve(thread, root=None):
@@ -33,7 +33,19 @@ def _record(line):
 
 def sample(path, thread, event, offset, *, continuation=False):
     """Match only an identified UserMessage on a turn started after the byte fence."""
-    return _probe(path, thread, event, offset, hook_turn=None, continuation=continuation)
+    _, stopped = _scan(path, thread, event, offset, continuation=continuation)
+    if stopped:
+        return {"source":"codex.turn_aborted", "turn":stopped, "reason":"interrupted"}
+    return None
+
+
+def bound_turn(path, thread, event, offset, *, continuation=False, desktop_source=None):
+    """Identify the unique pending or interrupted notice. This never attests a hook."""
+    current, stopped = _scan(path, thread, event, offset, continuation=continuation,
+                             desktop_source=desktop_source)
+    if desktop_source is not None:
+        return current  # Never claim a desktop message after the turn was stopped.
+    return current or stopped
 
 
 def interrupt(path, thread, event, offset, payload, *, continuation=False):
@@ -45,16 +57,46 @@ def interrupt(path, thread, event, offset, payload, *, continuation=False):
     if not isinstance(turn, str) or not turn.strip() or turn != turn.strip():
         return None
     try:
-        return _probe(path, thread, event, offset, hook_turn=turn, continuation=continuation)
+        current, _ = _scan(path, thread, event, offset, continuation=continuation)
+        if current == turn:
+            return {"source":"codex.Interrupt", "turn":turn, "reason":"interrupted"}
+        return None
     except (ValueError, OSError):
         # A hook alone cannot prove a match if its bound archive is unavailable.
         return None
 
 
-def _probe(path, thread, event, offset, *, hook_turn, continuation=False):
+def _matches(data, expected, continuation, desktop_source=None):
+    # A response_item alone has no turn id. Check the host's typed event instead.
+    item = data.get("item")
+    if not isinstance(item, dict):
+        raise ValueError("Codex 消息损坏")
+    if ((continuation or desktop_source is not None) and item.get("type") == "FunctionCallOutput"
+            and item.get("name") == "send_message_to_thread" and item.get("namespace") == "codex_app"
+            and item.get("kind") == "delegation"):
+        source = UUID.pattern if desktop_source is None else re.escape(desktop_source)
+        pattern = (r"<codex_delegation>\s+<source_thread_id>"+source+
+                   r"</source_thread_id>\s+<input>"+re.escape(expected)+r"</input>\s+</codex_delegation>")
+        output = item.get("output")
+        return isinstance(output, str) and re.fullmatch(pattern, output) is not None
+    if desktop_source is not None:
+        return False
+    content = item.get("content")
+    return (item.get("type") == "UserMessage" and isinstance(content, list) and len(content) == 1
+            and isinstance(content[0], dict) and content[0].get("type") == "text"
+            and content[0].get("text") == expected)
+
+
+def _scan(path, thread, event, offset, *, continuation, desktop_source=None):
+    """Return (live turn, interrupted turn). Never substitute a later unrelated turn."""
     if not isinstance(thread, str) or not UUID.fullmatch(thread):
         raise ValueError("需要绑定的 Codex 会话 UUID")
-    expected = probe_notice(event) if continuation else notice(event)
+    if desktop_source is not None and (continuation not in (False, "review") or not isinstance(desktop_source, str)
+                                       or not UUID.fullmatch(desktop_source) or desktop_source == thread):
+        raise ValueError("原生定向消息的来源无效")
+    expected = second_reading(event) if continuation=="review" else probe_notice(event) if continuation else notice(event)
+    if desktop_source and continuation=="review":
+        expected = desktop_reading(event)
     with Path(path).open("rb") as stream:
         header, meta = _record(stream.readline())
         if header != "session_meta" or meta.get("id") != thread:
@@ -65,7 +107,8 @@ def _probe(path, thread, event, offset, *, hook_turn, continuation=False):
         stream.seek(max(start, offset) - 1)
         if stream.read(1) != b"\n":
             stream.readline()  # A row that started before delivery is out of scope.
-        active, notified, matches = None, False, 0
+        active, notified, stopped = None, None, None
+        prior = None
         for line in stream:
             if not line.endswith(b"\n"):
                 break  # Writer may still be appending a UTF-8 record.
@@ -73,38 +116,35 @@ def _probe(path, thread, event, offset, *, hook_turn, continuation=False):
             if kind != "event_msg" or data.get("thread_id", thread) != thread:
                 continue
             key, turn = data.get("type"), data.get("turn_id")
-            if (hook_turn is not None and key in ("turn_aborted", "task_complete")
-                    and (turn == hook_turn or not turn)):
-                return None  # The hook is stale or the terminal record is ambiguous.
             if key == "task_started":
-                active = turn if isinstance(turn, str) and turn.strip() else None
-                notified = False
-            elif active and turn == active:
-                if key == "item_completed":
-                    # Codex 0.180 also writes a response_item without a turn id.
-                    # Only this typed, thread- and turn-bound record identifies the sender.
-                    item = data.get("item")
-                    if not isinstance(item, dict):
-                        raise ValueError("Codex 消息损坏")
-                    if (continuation and item.get("type")=="FunctionCallOutput" and
-                            item.get("name")=="send_message_to_thread" and item.get("namespace")=="codex_app"
-                            and item.get("kind")=="delegation" and data.get("thread_id")==thread):
-                        pattern=(r"<codex_delegation>\s+<source_thread_id>"+UUID.pattern+
-                                 r"</source_thread_id>\s+<input>"+re.escape(expected)+r"</input>\s+</codex_delegation>")
-                        if re.fullmatch(pattern,item.get("output","")):
-                            notified=True
-                            matches+=1
-                    elif item.get("type") == "UserMessage" and data.get("thread_id") == thread:
-                        content = item.get("content")
-                        if (isinstance(content, list) and len(content) == 1
-                                and isinstance(content[0], dict) and content[0].get("type") == "text"
-                                and content[0].get("text") == expected):
-                            notified = True
-                            matches += 1
-                elif key in ("turn_aborted", "task_complete"):
-                    if notified and key == "turn_aborted" and data.get("reason") == "interrupted":
-                        return {"source":"codex.turn_aborted", "turn":turn, "reason":"interrupted"}
-                    active, notified = None, False
-        if hook_turn is not None and active == hook_turn and notified and matches == 1:
-            return {"source":"codex.Interrupt", "turn":active, "reason":"interrupted"}
-    return None
+                if desktop_source and active:
+                    return None, None
+                if notified and not stopped:
+                    return None, None  # Superseded live turn, no matched stop.
+                active = turn if isinstance(turn, str) and turn and turn.strip() == turn else None
+            elif key == "item_completed" and data.get("thread_id") == thread:
+                if _matches(data, expected, continuation, desktop_source):
+                    if notified or not active or turn != active:
+                        return None, None
+                    notified = active
+            elif key in ("turn_aborted", "task_complete"):
+                if notified and not stopped:
+                    if (desktop_source and not continuation and key == "task_complete" and turn == notified
+                            and prior is None and UUID.fullmatch(turn)):
+                        # The first notification ended without a claim. Only an exact
+                        # clarification from that same source on the very next turn can bind.
+                        prior, expected = turn, desktop_followup(turn)
+                        active, notified = None, None
+                        continue
+                    if (turn != notified or key != "turn_aborted"
+                            or data.get("reason") != "interrupted"):
+                        return None, None
+                    # Keep scanning for duplicates, even if a later turn has started.
+                    stopped = notified
+                if desktop_source and not notified:
+                    return None, None
+                if turn == active:
+                    active = None
+        if prior and notified == prior:
+            return None, None
+        return (None, stopped) if stopped else (notified, None)

@@ -12,7 +12,7 @@ from jobs.review03 import safe_home
 from kernel03.graph import require
 from pull05 import mcp
 from pull05.broker import Broker, create, dbpath
-from pull05.delivery import codex_queue, signal, primer
+from pull05.delivery import codex_queue, signal, primer, notice
 from pull05.events import Inbox, demo
 from pull05.monitor import arm, button_window, watch
 
@@ -52,8 +52,13 @@ def notification_key(box,b):
                    {"event":m["event"],"host":m["host"],"thread":m["thread"]})
 
 
-def wake(home,event):
+def wake(home,event,*,desktop_target=None):
     def send(host,thread,eid):
+        source=broker.meta().get("watch",{}).get("desktop_source")
+        if desktop_target is not None or source:
+            require(host=="codex" and thread==desktop_target and source and source==session("codex"),
+                    "定向消息来源或目标不匹配")
+            return {"status":"desktop_pending","thread":thread}
         if host=="codex":
             return codex_queue(thread,eid,home)
         with closing(sqlite3.connect((home/"sidecar05.sqlite3").as_uri()+"?mode=ro",uri=True)) as db:
@@ -64,7 +69,7 @@ def wake(home,event):
         return broker.notify(send)
 
 
-def issue(home,event):
+def issue(home,event,*,desktop_target=None):
     with Inbox(home/"inbox05.sqlite3") as box, closing(Broker(home,event)) as b:
         if b.blocked() or b.meta()["phase"]!="ready":
             return {"event":event,"delivery":"suppressed"}
@@ -73,7 +78,7 @@ def issue(home,event):
         ticket=notification_key(box,b)
         if not box.take(ticket):
             return {"event":event,"delivery":"deferred_or_already_dispatched"}
-        return {"event":event,"ticket":ticket,"delivery":wake(home,event)}
+        return {"event":event,"ticket":ticket,"delivery":wake(home,event,desktop_target=desktop_target)}
 
 
 def reserve_thread(box,home,m):
@@ -125,9 +130,17 @@ def main():
     p.add_argument("--due",type=float)
     p.add_argument("--send",action="store_true")
     p.add_argument("--watch-seconds",type=int,default=0)
+    p.add_argument("--stop-channel",choices=("hook","dual"))
+    p.add_argument("--review-only",action="store_true",help="真实核校实验，禁止提交候选")
     p.add_argument("--probe-seconds",type=int,default=0,help="仅供测试原窗按钮，领取后保持命令在途，不执行核校")
     p.add_argument("--codex-home",type=Path)
+    p.add_argument("--desktop-outbox",action="store_true",help="只返回原生定向消息，由当前个人区主对话投递")
     a=p.parse_args()
+    if a.desktop_outbox:
+        require(a.op=="wake" and a.stop_channel=="hook" and a.review_only and a.thread and
+                session("codex") and a.codex_home and os.environ.get("CODEX_HOME") and
+                a.codex_home.resolve(strict=True)==Path(os.environ["CODEX_HOME"]).resolve(strict=True),
+                "需指定本区、当前主对话与专用目标，且仅允许单钩子核校")
     if a.op=="demo":
         return demo()
     require(a.home,"需要专用副本")
@@ -170,13 +183,20 @@ def main():
             time.sleep(remaining)
     if a.op in ("wake","wait") or (a.op=="emit" and a.send):
         require(event,"需指定事件")
-        if a.watch_seconds or a.probe_seconds:
+        require(not (a.stop_channel=="hook" and a.watch_seconds),"单独钩子模式禁止启动观察器")
+        if a.watch_seconds or a.probe_seconds or a.stop_channel or a.review_only:
             with closing(Broker(home,event)) as b:
                 m=b.meta()
+                if a.desktop_outbox:
+                    require(m["host"]=="codex" and a.thread==m["thread"],"定向消息目标不符")
                 eligible=m["phase"]=="ready" and m["notify"]=="pending" and not b.blocked()
             if eligible:
-                arm(home,event,probe_seconds=a.probe_seconds,codex_home=a.codex_home)
-        result=issue(home,event)
+                arm(home,event,probe_seconds=a.probe_seconds,codex_home=a.codex_home,
+                    channel=a.stop_channel,review_only=a.review_only,
+                    desktop_source=session("codex") if a.desktop_outbox else None)
+        result=issue(home,event,desktop_target=a.thread if a.desktop_outbox else None)
+        if a.desktop_outbox and isinstance(result["delivery"],dict) and result["delivery"].get("status")=="desktop_pending":
+            result["message"]=notice(event)
         if a.watch_seconds and isinstance(result["delivery"],dict):
             result["watch"]=watch(home,event,a.watch_seconds)
         return result
@@ -202,7 +222,7 @@ def main():
         out=b.status()
         if a.op in ("report","audit"):
             m=b.meta()
-            out.update(audit=b.audit(),flow=b.rt.state()["flow"],thread=m["thread"],
+            out.update(audit=b.audit(),stop_evidence=b.stop_evidence(),flow=b.rt.state()["flow"],thread=m["thread"],
                        candidate=m.get("candidate"),ack=m.get("ack"),turn=m.get("turn"))
             if m.get("answer"):
                 out["answer"]=m["answer"]

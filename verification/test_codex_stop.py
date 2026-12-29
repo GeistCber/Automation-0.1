@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
-from pull05.codex_stop import interrupt, resolve, sample
+from pull05.codex_stop import bound_turn, interrupt, resolve, sample
 from pull05.delivery import notice, probe_notice
 
 
@@ -49,6 +49,86 @@ class TestCodexStop(TestCase):
         self.path.write_bytes(self.header+body)
         return interrupt(self.path,THREAD,EVENT,len(self.header) if offset is None else offset,payload)
 
+    def bound(self, body, offset=None):
+        self.path.write_bytes(self.header+body)
+        return bound_turn(self.path,THREAD,EVENT,len(self.header) if offset is None else offset)
+
+    def test_desktop_notification_requires_source_target_event_and_live_turn(self):
+        def msg(source=OTHER, target=THREAD, event=EVENT):
+            return record("item_completed",thread_id=target,item={
+                "type":"FunctionCallOutput","namespace":"codex_app","kind":"delegation",
+                "name":"send_message_to_thread","output":
+                f"<codex_delegation>\n  <source_thread_id>{source}</source_thread_id>\n"
+                f"  <input>{notice(event)}</input>\n</codex_delegation>"})
+        def bind(data):
+            self.path.write_bytes(self.header+START+data)
+            return bound_turn(self.path,THREAD,EVENT,len(self.header),desktop_source=OTHER)
+        self.assertEqual(bind(msg()),"current")
+        self.assertIsNone(self.bound(START+msg()))
+        for data in (msg(source=THREAD),msg(target=OTHER),msg(event="c"*32),notification(),
+                     msg()+STOP,msg()+msg(),msg()+record("task_complete")):
+            with self.subTest(data=data):
+                self.assertIsNone(bind(data))
+
+    def test_only_immediate_same_source_clarification_after_clean_completion(self):
+        from pull05.delivery import desktop_followup
+        prev="33333333-3333-4333-8333-333333333333"
+        def incoming(turn,source,text):
+            return record("task_started",turn)+record("item_completed",turn,thread_id=THREAD,item={
+                "type":"FunctionCallOutput","namespace":"codex_app","kind":"delegation",
+                "name":"send_message_to_thread","output":
+                f"<codex_delegation> <source_thread_id>{source}</source_thread_id> "
+                f"<input>{text}</input> </codex_delegation>"})
+        def bind(body):
+            self.path.write_bytes(self.header+body)
+            return bound_turn(self.path,THREAD,EVENT,len(self.header),desktop_source=OTHER)
+        head=incoming(prev,OTHER,notice(EVENT))
+        done=head+record("task_complete",prev)
+        follow=incoming("next",OTHER,desktop_followup(prev))
+        self.assertEqual(bind(done+follow),"next")
+        for data in (done,follow,head+follow,head+record("turn_aborted",prev,reason="interrupted")+follow,
+                     done+incoming("next",THREAD,desktop_followup(prev)),done+incoming("next",OTHER,notice(EVENT)),
+                     done+incoming("next",OTHER,desktop_followup(THREAD)),done+follow+record("task_complete","next"),
+                     done+START+record("task_complete")+follow):
+            self.assertIsNone(bind(data))
+
+    def test_bound_turn_is_not_proof_of_hook_delivery(self):
+        body = START+notification()
+        self.assertEqual(self.bound(body),"current")
+        self.assertIsNone(sample(self.path,THREAD,EVENT,0))
+        self.assertEqual(self.bound(body+STOP),"current")
+        self.assertIsNone(interrupt(self.path,THREAD,EVENT,0,HOOK))
+        self.assertIsNone(interrupt(self.path,THREAD,EVENT,0,{}))
+
+    def test_old_interruption_survives_unrelated_follow_up(self):
+        body = START+notification()+STOP
+        next_turn = record("task_started","next")+notification(turn="next",text="unrelated")
+        for tail in (next_turn, next_turn+record("task_complete","next"),
+                     next_turn+record("turn_aborted","next",reason="interrupted")):
+            self.assertEqual(self.bound(body+tail),"current")
+            self.assertEqual(sample(self.path,THREAD,EVENT,0),self.expected)
+            self.assertIsNone(self.bound(body+tail,len(self.header+body)))
+
+    def test_bound_turn_rejects_repeated_notification_even_after_interruption(self):
+        body = START+notification()
+        next_turn = record("task_started","next")+notification(turn="next")
+        for tail in (notification(), STOP+notification(), STOP+next_turn):
+            self.assertIsNone(self.bound(body+tail))
+            self.assertIsNone(sample(self.path,THREAD,EVENT,0))
+        self.assertEqual(self.bound(body+STOP+next_turn,len(self.header+body+STOP)),"next")
+
+    def test_bound_turn_rejects_unrelated_terminal_or_invalid_rows(self):
+        for tail in (record("task_complete"), record("task_started","next"),
+                     record("turn_aborted","other",reason="interrupted"),
+                     record("turn_aborted",None,reason="interrupted"),
+                     record("turn_aborted",reason="replaced")):
+            self.assertIsNone(self.bound(START+notification()+tail))
+        for body in (START, notification(), START+notification(thread=OTHER),
+                     START+notification(role="AgentMessage"),START+notification(turn="wrong")):
+            self.assertIsNone(self.bound(body))
+        with self.assertRaises(ValueError):
+            self.bound(START+notification()+b"invalid\n")
+
     def test_hook_can_precede_turn_aborted(self):
         body = START+notification()
         self.assertEqual(self.hook(body),{**self.expected,"source":"codex.Interrupt"})
@@ -65,6 +145,9 @@ class TestCodexStop(TestCase):
             self.assertIsNone(self.probe(body))
             self.assertEqual(sample(self.path,THREAD,EVENT,0,continuation=True),
                              self.expected if event==EVENT else None)
+            self.assertEqual(bound_turn(self.path,THREAD,EVENT,0,continuation=True),
+                             "current" if event==EVENT else None)
+            self.assertIsNone(bound_turn(self.path,THREAD,EVENT,0))
 
     def test_hook_requires_native_event_session_and_turn(self):
         body = START+notification()

@@ -3,6 +3,8 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from copy import deepcopy
 import json
+import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier
@@ -15,7 +17,7 @@ from kernel03.graph import digest
 from pull05 import broker
 from pull05.events import Inbox
 from pull05 import hook, monitor
-from pull05.delivery import notice
+from pull05.delivery import notice, second_reading
 from automation05 import issue, follow, tools
 
 
@@ -373,25 +375,254 @@ class BrokerTest(TestCase):
         self.assertNotIn(THREAD,command)
         self.assertTrue(command.endswith(self.event+" 2"))
 
-    def test_interrupt_hook_then_observer_only_one_stop(self):
+    def test_separate_operator_readiness_is_scoped_and_cannot_include_work(self):
+        records=[
+            ("event_msg",dict(type="task_started",turn_id=OTHER)),
+            ("event_msg",dict(type="item_completed",thread_id=THREAD,turn_id=OTHER,
+                              item=dict(type="UserMessage",content=[dict(type="text",text="可以开始\n")]))),
+            ("event_msg",dict(type="turn_aborted",turn_id=OTHER,reason="interrupted"))]
+        self.assertTrue(monitor._readiness_only(records,THREAD,OTHER))
+        self.assertFalse(monitor._readiness_only(records,OTHER,OTHER))
+        self.assertFalse(monitor._readiness_only(records,THREAD,THREAD))
+        for extra in [("response_item",dict(type="function_call")),
+                      ("response_item",dict(type="message",role="assistant")),records[1]]:
+            self.assertFalse(monitor._readiness_only(records[:-1]+[extra,records[-1]],THREAD,OTHER))
+        records[1][1]["item"]["content"][0]["text"]="停止"
+        self.assertFalse(monitor._readiness_only(records,THREAD,OTHER))
+
+    def test_desktop_outbox_never_invokes_cli_or_claims_by_itself(self):
+        import automation05
+        path=self.home/"sessions"/("rollout-token-"+THREAD+".jsonl")
+        path.parent.mkdir()
+        path.write_text(json.dumps({"type":"session_meta","payload":{"id":THREAD}})+"\n",encoding="utf8")
+        with Inbox(self.home/"inbox05.sqlite3") as box:
+            box.put("test","external",{},event=self.event)
+        args=["automation05.py","wake","--event",self.event,"--home",str(self.home),
+              "--codex-home",str(self.home),"--thread",THREAD,"--stop-channel","hook",
+              "--review-only","--desktop-outbox"]
+        with patch("automation05.codex_queue",side_effect=AssertionError("unexpected CLI")), \
+                patch("sys.argv",args),patch.dict("os.environ",CODEX_HOME=str(self.home),CODEX_THREAD_ID=OTHER):
+            out=automation05.main()
+            self.assertEqual(out["message"],notice(self.event))
+            self.assertEqual(out["delivery"],{"status":"desktop_pending","thread":THREAD})
+            self.assertNotIn("message",automation05.main())
+            self.assertEqual(self.b.meta()["claims"],0)
+            with self.assertRaises(ValueError):
+                self.call("claim")
+            with path.open("a",encoding="utf8") as f:
+                for item in (dict(type="task_started",turn_id="t1"),
+                             dict(type="item_completed",turn_id="t1",thread_id=THREAD,item=dict(
+                                type="FunctionCallOutput",namespace="codex_app",kind="delegation",
+                                name="send_message_to_thread",output=f"<codex_delegation> <source_thread_id>{OTHER}</source_thread_id> <input>{out['message']}</input> </codex_delegation>"))):
+                    f.write(json.dumps({"type":"event_msg","payload":item})+"\n")
+            token=self.confirmed()
+            self.assertEqual(self.b.meta()["notify"],"delivered")
+            self.assertEqual(self.b.meta()["watch"]["turn"],"t1")
+            self.assertEqual(monitor.check(self.b),"hook_only")
+            excerpt={k:self.answer["rows"][0][k] for k in ("line","latin","chinese")}
+            self.call("progress",token=token,**excerpt)
+            with path.open("a",encoding="utf8") as f:
+                f.write(json.dumps(dict(type="event_msg",payload=dict(type="task_complete",turn_id="t1")))+"\n")
+            with patch("pull05.delivery.codex_queue",side_effect=AssertionError("no CLI on reread")):
+                with self.assertRaises(ValueError):
+                    monitor.reread(self.home,self.event)
+                args=dict(desktop_source=OTHER,desktop_target=THREAD)
+                dispatch=monitor.reread(self.home,self.event,**args)
+                with self.assertRaises(ValueError):
+                    monitor.reread(self.home,self.event,**args)
+            self.assertEqual(dispatch["thread"],THREAD)
+            with path.open("a",encoding="utf8") as f:
+                for item in (dict(type="task_started",turn_id="t2"),
+                             dict(type="item_completed",turn_id="t2",thread_id=THREAD,item=dict(
+                                type="FunctionCallOutput",namespace="codex_app",kind="delegation",
+                                name="send_message_to_thread",output=f"<codex_delegation> <source_thread_id>{OTHER}</source_thread_id> <input>{dispatch['message']}</input> </codex_delegation>"))):
+                    f.write(json.dumps({"type":"event_msg","payload":item})+"\n")
+            self.call("progress",token=token,**excerpt)
+            self.assertEqual(self.b.meta()["watch"]["turn"],"t2")
+            self.assertEqual(self.b.meta()["claims"],1)
+            self.assertEqual(self.b.status()["events"].count("reading_matched"),1)
+
+    def codex_fixture(self,channel=None,review_only=False):
         path=self.home/"sessions"/("rollout-token-"+THREAD+".jsonl")
         path.parent.mkdir()
         def emit(kind,**body):
             with path.open("a",encoding="utf8") as f:
                 f.write(json.dumps({"type":kind,"payload":body})+"\n")
         emit("session_meta",id=THREAD)
-        monitor.arm(self.home,self.event,codex_home=self.home)
+        monitor.arm(self.home,self.event,codex_home=self.home,channel=channel,review_only=review_only)
         self.b.notify(Mock(return_value={"status":"queued"}))
         emit("event_msg",type="task_started",turn_id="t1")
         emit("event_msg",type="item_completed",thread_id=THREAD,turn_id="t1",
              item={"type":"UserMessage","content":[{"type":"text","text":notice(self.event)}]})
-        self.call("claim")
         payload={"hook_event_name":"Interrupt","session_id":THREAD,"turn_id":"t1"}
-        self.assertTrue(hook.process(self.home,CODEX,THREAD,self.event,1,payload,10.))
-        emit("event_msg",type="turn_aborted",turn_id="t1",reason="interrupted")
+        def invoke(**delta):
+            return hook.process(self.home,CODEX,THREAD,self.event,1,{**payload,**delta},10.)
+        def abort():
+            emit("event_msg",type="turn_aborted",turn_id="t1",reason="interrupted")
+        return invoke,abort
+
+    def test_interrupt_hook_then_observer_only_one_stop(self):
+        invoke,abort=self.codex_fixture()
+        self.call("claim")
+        self.assertTrue(invoke())
+        abort()
         self.assertEqual(monitor.check(self.open_broker()),"paused")
         self.assertEqual(self.b.status()["events"].count("native_stop"),1)
         self.assertEqual(self.b.status()["stop"]["proof"]["source"],"codex.Interrupt")
+
+    def test_real_python_handler_with_synthetic_stdin_and_two_scoped_bindings(self):
+        self.codex_fixture("hook",review_only=True)
+        self.confirmed()
+        other=broker.create(self.home,CODEX,THREAD)
+        cmd=[sys.executable,"-I","-S","-B","-X","utf8",str(Path(hook.__file__).resolve()),
+             CODEX,THREAD,str(self.home),other,"1",str(self.home),self.event,"1"]
+        for session in (OTHER,THREAD,THREAD):
+            payload={"hook_event_name":"Interrupt","session_id":session,"turn_id":"t1"}
+            ret=subprocess.run(cmd,input=json.dumps(payload).encode(),capture_output=True,
+                               cwd=self.home,timeout=5)
+            self.assertEqual((ret.returncode,ret.stdout,ret.stderr),(0,b"",b""))
+            if session==OTHER:
+                self.assertEqual(self.b.status()["phase"],"confirmed")
+        self.assert_single_pause("codex.Interrupt")
+        with closing(broker.Broker(self.home,other)) as sibling:
+            self.assertEqual(sibling.status()["events"],["ready"])
+
+    def test_followup_is_real_progress_on_same_lease_and_different_turn(self):
+        invoke,abort=self.codex_fixture("hook",review_only=True)
+        token=self.confirmed()
+        excerpt={k:self.answer["rows"][0][k] for k in ("line","latin","chinese")}
+        self.call("progress",token=token,**excerpt)
+        path=Path(self.b.meta()["watch"]["path"])
+        def emit(action,turn,**fields):
+            with path.open("a",encoding="utf8") as f:
+                f.write(json.dumps({"type":"event_msg","payload":{
+                    "type":action,"turn_id":turn,"thread_id":THREAD,**fields}})+"\n")
+        with patch("pull05.delivery.codex_queue") as queue:
+            with self.assertRaises(ValueError):
+                monitor.reread(self.home,self.event)
+            emit("task_complete","t1")
+            monitor.reread(self.home,self.event)
+            queue.assert_called_once_with(THREAD,self.event,self.home,reading=True)
+        emit("task_started","t2")
+        emit("item_completed","t2",item={"type":"UserMessage","content":[
+            {"type":"text","text":second_reading(self.event)}]})
+        self.call("progress",token=token,**excerpt)
+        self.assertIsNone(invoke())
+        self.assertTrue(invoke(turn_id="t2"))
+        self.assertEqual(self.b.status()["claims"],1)
+        self.assertEqual(self.b.status()["stop"]["proof"]["turn"],"t2")
+        self.assert_single_pause("codex.Interrupt",turn="t2")
+
+    def assert_single_pause(self,first,second=None,*,turn="t1"):
+        status=self.b.status()
+        evidence=self.b.stop_evidence()
+        self.assertEqual(evidence["pending"],"held")
+        self.assertEqual([(r["source"],r["applied"]) for r in evidence["signals"]],
+                         [(first,True)]+([(second,False)] if second else []))
+        self.assertEqual((status["phase"],status["runtime_mode"]),("paused","paused"))
+        self.assertTrue(status["blocked"])
+        self.assertFalse(status["lease_active"])
+        self.assertEqual(status["stop"]["proof"]["source"],first)
+        self.assertEqual(status["events"].count("revoked"),1)
+        self.assertEqual([e["kind"] for e in self.b.rt.history()].count("pause"),1)
+        self.assertEqual(self.b.audit()["issued"],2)
+        rows=self.b.sql.execute("SELECT kind,detail FROM delivery "
+                                "WHERE kind IN ('native_stop','stop_duplicate') ORDER BY seq")
+        signals=[(kind,json.loads(detail)) for kind,detail in rows]
+        expected=[("native_stop",first)]
+        if second:
+            expected.append(("stop_duplicate",second))
+        self.assertEqual([(kind,d["source"]) for kind,d in signals],expected)
+        for _,detail in signals:
+            self.assertEqual((detail["turn"],detail["generation"]),(turn,1))
+
+    def test_hook_only_never_uses_rollout_as_stop_proof(self):
+        invoke,abort=self.codex_fixture("hook",review_only=True)
+        self.confirmed()
+        self.assertEqual(self.b.meta()["watch"]["turn"],"t1")
+        abort()
+        before=self.b.status()
+        # Claim has already bound the turn. Neither observer nor hook may inspect its end.
+        with patch.object(monitor.codex_stop,"_scan",side_effect=AssertionError("read rollout")):
+            self.assertEqual(monitor.check(self.b),"hook_only")
+            self.assertEqual(monitor.watch(self.home,self.event,1)["observer"],"hook_only")
+            for payload in ({"turn_id":"t2"},{"session_id":OTHER},{"hook_event_name":"Stop"}):
+                self.assertIsNone(invoke(**payload))
+            with self.assertRaises(ValueError):
+                self.b.native_stop(THREAD,1,{"source":"codex.turn_aborted",
+                                             "turn":"t1","reason":"interrupted"})
+            self.assertEqual(self.b.status(),before)
+            self.assertTrue(invoke())
+            invoke()
+            self.assertEqual(monitor.check(self.b),"hook_only")
+        self.assert_single_pause("codex.Interrupt")
+
+    def test_dual_interrupt_first_then_rollout_is_a_diagnostic_only(self):
+        invoke,abort=self.codex_fixture("dual",review_only=True)
+        self.confirmed()
+        self.assertTrue(invoke())
+        self.assert_single_pause("codex.Interrupt")
+        stopped=self.b.rt.state()
+        abort()
+        self.assertEqual(monitor.check(self.open_broker()),"paused")
+        self.assertEqual(monitor.check(self.b),"paused")
+        invoke()
+        self.assert_single_pause("codex.Interrupt","codex.turn_aborted")
+        self.assertEqual(self.b.rt.state(),stopped)
+
+    def test_dual_rollout_first_then_interrupt_is_a_diagnostic_only(self):
+        invoke,abort=self.codex_fixture("dual",review_only=True)
+        self.confirmed()
+        abort()
+        self.assertEqual(monitor.check(self.b),"paused")
+        stopped=self.b.rt.state()
+        self.assertIsNone(invoke(turn_id="unrelated"))
+        self.assert_single_pause("codex.turn_aborted")
+        self.assertFalse(invoke())
+        self.assertFalse(invoke())
+        self.assertEqual(monitor.check(self.open_broker()),"paused")
+        self.assert_single_pause("codex.turn_aborted","codex.Interrupt")
+        self.assertEqual(self.b.rt.state(),stopped)
+
+    def test_dual_reopen_recovers_missed_interrupt_without_reissuing(self):
+        _,abort=self.codex_fixture("dual",review_only=True)
+        token=self.confirmed()
+        self.assertEqual(monitor.check(self.b),"watching")
+        self.b.close()
+        abort()  # Neither observer nor hook was running.
+        self.b=self.open_broker()
+        self.assertEqual(self.b.status()["phase"],"confirmed")
+        self.assertEqual(monitor.check(self.b),"paused")
+        self.assertEqual(monitor.check(self.open_broker()),"paused")
+        with self.assertRaises(ValueError):
+            self.call("confirm",token=token,ack=self.ack)
+        self.assertEqual(self.b.notify(Mock())["status"],"suppressed")
+        self.assert_single_pause("codex.turn_aborted")
+
+    def test_progress_requires_exact_confirmed_excerpts_and_cannot_submit_in_review_only(self):
+        invoke,_=self.codex_fixture("hook",review_only=True)
+        token=self.call("claim")["token"]
+        row=self.answer["rows"][0]
+        args={field:row[field] for field in ("latin","chinese","line")}
+        with self.assertRaises(ValueError):
+            self.call("progress",token=token,**args)
+        self.call("confirm",token=token,ack=self.ack)
+        before=self.b.rt.state()
+        for wrong in ({"line":99},{"latin":args["latin"][:4]},{"chinese":"不在副本中的句子"}):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                self.call("progress",token=token,**{**args,**wrong})
+        self.assertEqual(self.call("progress",token=token,**args)["status"],"matched")
+        self.assertEqual(self.call("progress",token=token,**args)["status"],"matched")
+        with self.assertRaises(ValueError):
+            self.call("submit",token=token,answer=self.answer)
+        self.assertEqual(self.b.rt.state(),before)
+        self.assertNotIn("answer",self.b.meta())
+        self.assertTrue(invoke())
+        with self.assertRaises(ValueError):
+            self.call("progress",token=token,**args)
+        recorded=self.b.sql.execute("SELECT detail FROM delivery WHERE kind='review_progress'").fetchall()
+        self.assertEqual([json.loads(r[0]) for r in recorded],[{
+            "generation":1,"line":row["line"],"excerpts":digest([row["latin"],row["chinese"]])}])
 
     def test_ambiguous_cancel_kept_for_operator(self):
         obj,invoke,path=self.ag_fixture()

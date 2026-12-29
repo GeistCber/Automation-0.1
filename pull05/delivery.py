@@ -19,6 +19,19 @@ def notice(event):
     return "Automation 0.5 事件 "+event+"。按本会话已有约定主动领取，重复通知只查看状态。"
 
 
+def desktop_followup(turn):
+    """One same-source clarification. Never repeat the work order or request a second claim."""
+    if not UUID.fullmatch(turn):
+        raise ValueError("缺少已完成的通知轮次")
+    return (f"续接通知轮次 {turn}。只处理刚才同一张尚未领取的工作单。控制端已核对本机个人区前端、"
+            "服务进程、账户、工作区、原线程及通知来源一致，确认零领取。命令环境若未暴露 CODEX_HOME，"
+            "不要填写它，不要从默认配置读取任何信息。先核对继承的 CODEX_THREAD_ID 和当前工作目录与本次"
+            "测试线程及 automation05-native-lab 完全相符。若 CODEX_HOME 有值则必须是已指定的个人区。"
+            "满足后仅按本次重启组原有协议，用明确指定的 Python 客户端和 reopened 副本进行首次领取、"
+            "确认和真实引文核对。首次 progress 命中即在原对话用普通文字提醒点击停止，继续逐句核校。"
+            "禁止任何 CLI 登录、模型调用、弹窗、其他会话、写稿、提交、手动停止、重新派单或重试。")
+
+
 def probe_notice(event):
     notice(event)
     return ("Automation 0.5 停止观察 "+event+"。仍是本会话刚才已领取的同一工作单。"
@@ -38,10 +51,30 @@ def primer(home, app, host):
             "仅核校，报告只交回客户端。不要使用其他对话或原书库，不要展示令牌。")
 
 
-def codex_queue(thread, event, cwd, exe="codex"):
+def second_reading(event):
+    notice(event)
+    return ("Automation 0.5 追加校勘 "+event+"。这是刚才同一领取的第二遍逐句校勘，"
+            "沿用刚才已取得的材料、令牌、目录和客户端。绝对不要重新领取、确认或提交。"
+            "先在本事件上为第12行的编号所在分句调用一次 progress，参数沿用上次格式，line=12，"
+            "拉丁文与中文各连续原样引5至45字符。命中后立即在原窗单独报告“第 12 行复核已开始”和这组引文。"
+            "接着逐分句核对第12行，最后回查第11行与它的论证衔接。对每个不同的语义单元，"
+            "分别用 progress 实际核验该单元的原文与译文摘录，一次一组，不要批量或重复。"
+            "每次核对后在窗口给出本单元逐词词形与支配关系、保留字形的直译、现译增损、"
+            "可选读法以及能否据此确认编号；引文和推断严格分开，最后整理成逐句校勘表。"
+            "只依据这两行，完成即结束。禁止等待、睡眠、模拟中断、发起其他任务、修改文件、调用 stop 或 submit。")
+
+
+def desktop_reading(event):
+    return (second_reading(event)+" 仍在刚才的个人区原对话、同一份 reopened 副本中进行。"
+            "严禁弹窗、调用其他服务、切换账号、调用 Codex CLI、填写环境变量或访问默认配置。"
+            "第一次匹配成功后立即用普通文字提示“第 12 行复核已开始，现在请点一次停止”。")
+
+
+def codex_queue(thread, event, cwd, exe="codex", *, reading=False):
     if not UUID.fullmatch(thread):
         raise ValueError("必须使用已绑定的线程 UUID")
-    proc = subprocess.run([exe,"queue","--thread",thread,"--message",notice(event),"--resume"],
+    message=second_reading(event) if reading else notice(event)
+    proc = subprocess.run([exe,"queue","--thread",thread,"--message",message,"--resume"],
                           cwd=cwd, capture_output=True,timeout=40,
                           creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
     return {"exit":proc.returncode, "warning":bool(proc.stderr.strip()),
@@ -74,7 +107,11 @@ def stop_primer(home):
 
 
 def signal(home, event, *, generation=1):
-    if event not in ("quit","inspect","stop-primer"):
+    if event.startswith("continue/"):
+        notice(event.removeprefix("continue/"))
+        if generation!=1:
+            raise ValueError("原单补充不能重投")
+    elif event not in ("quit","inspect","stop-primer"):
         notice(event)
     with closing(channel(home)) as db:
         thread,port,phase=db.execute("SELECT thread,port,phase FROM app").fetchone()
@@ -89,6 +126,25 @@ def signal(home, event, *, generation=1):
         with closing(socket.socket(socket.AF_INET,socket.SOCK_DGRAM)) as sock:
             sock.sendto(b"wake",("127.0.0.1",port))
         return db.execute("SELECT status FROM notices WHERE event=?",(event,)).fetchone()[0]
+
+
+def clarification(home,thread,event):
+    """A single test clarification. Don't wake a stale outbox after a later restart."""
+    from pull05.agy_continue import continuation_prompt
+    from pull05.broker import Broker
+    from kernel03.graph import require
+    with closing(Broker(home,event)) as b, b.transaction() as m:
+        proof=m.get("watch",{}).get("agy_continuation",{})
+        stamp=b.sql.execute("SELECT at FROM delivery WHERE kind='agy_continue_prepared'").fetchone()
+        require(stamp and 0<=time.time()-stamp[0]<120 and not b.blocked() and
+                m["phase"]=="ready" and m["claims"]==0 and not m["lease"] and
+                m["host"]=="antigravity" and m["thread"]==thread==proof.get("thread")
+                and m["generation"]==proof.get("generation") and event==proof.get("event")
+                and not m.get("clarification_attempted"),"原单已变化或补充指令过期，须核对")
+        require(Path(m["watch"]["path"]).stat().st_size==proof["offset"],"原会话出现新活动")
+        m["clarification_attempted"]=True
+        b.log("clarification_sending",generation=m["generation"])
+        return continuation_prompt(event)
 
 
 def sidecar(home, exe):
@@ -130,7 +186,15 @@ def sidecar(home, exe):
                         with db:
                             db.execute("UPDATE notices SET status='stopped' WHERE event='quit'")
                         return
-                    if event=="stop-primer":
+                    if event.startswith("continue/"):
+                        try:
+                            prompt=clarification(home,thread,event.removeprefix("continue/"))
+                        except (ValueError,RuntimeError,OSError,sqlite3.Error):
+                            status="reconcile"
+                        else:
+                            code,_=invoke("send-message",thread,prompt)
+                            status="sent_unconfirmed" if code==0 else "failed"
+                    elif event=="stop-primer":
                         code,_=invoke("send-message",thread,stop_primer(home))
                         status="sent_unconfirmed" if code==0 else "failed"
                     elif event=="inspect":
@@ -157,4 +221,5 @@ def sidecar(home, exe):
 
 
 if __name__=="__main__":
+    sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
     sidecar(Path(sys.argv[1]).resolve(strict=True),sys.argv[2])

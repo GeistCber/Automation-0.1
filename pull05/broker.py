@@ -136,7 +136,19 @@ class Broker:
                    "antigravity":{("antigravity.Stop","USER_CANCELED")}}
             require((proof.get("source"),proof.get("reason")) in valid[m["host"]]
                     and isinstance(proof.get("turn"),str) and proof["turn"].strip(),"没有明确中断信号")
+            if w.get("channel")=="hook":
+                require(proof["source"]=="codex.Interrupt","仅允许原生 Interrupt 回调")
+            if w.get("channel"):
+                require(w.get("turn")==proof["turn"],"信号与领取轮次不符")
             if m["phase"]=="paused":
+                prev=m.get("stop",{})
+                if (prev.get("generation")==generation and prev.get("reason")=="native_interrupt"
+                        and prev["proof"]["turn"]==proof["turn"] and proof["source"]!=prev["proof"]["source"]):
+                    # One diagnostic receipt per source, never another runtime transition.
+                    seen=any(json.loads(r[0])["generation"]==generation for r in
+                             self.sql.execute("SELECT detail FROM delivery WHERE kind='stop_duplicate'"))
+                    if not seen:
+                        self.log("stop_duplicate",generation=generation,**proof)
                 return False
             require(m["notify"]!="pending" or m["phase"]!="ready","尚未投递")
             self._hold(m,"native_interrupt",proof)
@@ -252,6 +264,20 @@ class Broker:
                         "人工回执不符")
         return audit
 
+    def stop_evidence(self):
+        """Read the ordered receipts. Auditing never initiates an observer or applies a stop."""
+        m=self.meta()
+        w=m.get("watch",{})
+        signals=[]
+        for seq,kind,at,raw in self.sql.execute(
+                "SELECT seq,kind,at,detail FROM delivery WHERE kind IN ('native_stop','stop_duplicate') ORDER BY seq"):
+            proof=json.loads(raw)
+            if proof.get("generation")==m["generation"]:
+                signals.append(dict(seq=seq,source=proof["source"],turn=proof["turn"],received=proof.get("received"),
+                                    recorded=at,applied=(kind=="native_stop")))
+        return dict(channel=w.get("channel"),generation=m["generation"],signals=signals,
+                    pending=self.rt.state()["pending"]["status"] if self.rt.state().get("pending") else None)
+
     def decide(self,token,choice):
         m=self.meta()
         require(m["phase"]=="review" and choice and token,"需要复核令牌和明确决定")
@@ -281,6 +307,18 @@ class Broker:
                 require(s["mode"]=="running" and s["stage"]=="model" and
                         s["rev"]==m["revision"] and s["pending"]["status"] in ("ready","issued"),"版本不符")
                 self.check_material()
+                w=m.get("watch",{})
+                if host=="codex" and w.get("channel") in ("hook","dual"):
+                    from pull05.codex_stop import bound_turn
+                    turn=bound_turn(Path(w["path"]),thread,m["event"],w["offset"],
+                                    desktop_source=w.get("desktop_source"))
+                    require(turn and w["generation"]==m["generation"] and w["thread"]==thread,
+                            "无法在领取前关联唯一原生通知轮次")
+                    w["turn"]=turn
+                    if w.get("desktop_source"):
+                        require(m["notify"]=="desktop_pending","未登记原生定向消息")
+                        m["notify"]="delivered"
+                    self.log("turn_bound",generation=m["generation"],turn=turn)
                 m.update(phase="claiming",claims=m["claims"]+1,lease=secrets.token_hex(16))
                 self.log("claiming",generation=m["generation"],host=host)
             else:
@@ -297,12 +335,38 @@ class Broker:
                     check_ack(fixed["handoff"],args["ack"])
                     m.update(phase="confirmed",ack=args["ack"])
                     self.log("confirmed",ack=digest(args["ack"]))
+                    lab=m.get("watch",{})
+                    checking=lab.get("review_only") or lab.get("agy_continuation")
                     return {"current_status":"本次副本已明确恢复。view.mode 和 manual_hold 仅为历史记忆，当前按本次 instruction 和窗口实时指示执行。",
                             "predecessor":self.seed.get("predecessor"),
                             "instruction":m["instruction"],"prior_open_questions":self.seed["issues"],
                             "work":self.rt.state()["facts"]["request"]["prompt"],
-                            "next":"先在当前窗口简述已识别的进度。遵守 instruction。用 submit 提交 event、token、answer。answer 含 attempt、batch、rows，每行含 line、latin、chinese、verdict、note。"}
+                            "next":("实际核校。先用 progress 交第11行一组原文与译文的逐字短引，再在原窗逐项分析两行。不可提交候选。" if checking else
+                                    "先在当前窗口简述已识别的进度。遵守 instruction。用 submit 提交 event、token、answer。answer 含 attempt、batch、rows，每行含 line、latin、chinese、verdict、note。")}
+                if name=="progress":
+                    require(m["phase"]=="confirmed","尚未确认工作单")
+                    w=m.get("watch",{})
+                    if w.get("continuation")=="review" and not w.get("turn"):
+                        from pull05.codex_stop import bound_turn
+                        turn=bound_turn(Path(w["path"]),thread,m["event"],w["offset"],continuation="review",
+                                        desktop_source=w.get("desktop_source"))
+                        require(turn and turn!=w["previous_turn"],"追加校勘未关联到新轮次")
+                        w["turn"]=turn
+                        self.log("turn_bound",generation=m["generation"],turn=turn)
+                        self.log("reading_matched",generation=m["generation"],line=args["line"])
+                    rows={r["line"]:r for r in fixed["source"]["rows"]}
+                    row=rows.get(args["line"])
+                    require(row and all(5<=len(args[f].strip())<=45 and args[f] in row[f]
+                                        for f in ("latin","chinese")),"片段须逐字来自当前工作单")
+                    detail=dict(generation=m["generation"],line=args["line"],
+                                excerpts=digest([args["latin"],args["chinese"]]))
+                    if not self.sql.execute("SELECT 1 FROM delivery WHERE kind='review_progress' AND detail=?",
+                                            (encode(detail),)).fetchone():
+                        self.log("review_progress",**detail)
+                    return {"status":"matched","next":"继续逐句核校。进度不作为候选。"}
                 require(name=="submit","不支持的操作")
+                w=m.get("watch",{})
+                require(not (w.get("review_only") or w.get("agy_continuation")),"停止实验禁止提交候选")
                 answer=args["answer"]
                 if m["phase"] in ("submitted","checking","review","closed"):
                     require(digest(answer)==m["candidate"],"冲突结果")

@@ -9,8 +9,13 @@ def specification(home,meta):
     """Print a single host-specific snippet for review, never install it."""
     import subprocess
     from kernel03.graph import require
-    require(meta["phase"]=="ready" and meta["notify"]=="pending","请在投递之前绑定")
     host=meta["host"]
+    w=meta.get("watch",{})
+    unchanged=(host=="antigravity" and meta["notify"]=="sidecar_queued" and
+               meta["claims"]==0 and not meta.get("lease") and w.get("probe_seconds")==180
+               and w.get("thread")==meta["thread"] and w.get("generation")==meta["generation"])
+    require(meta["phase"]=="ready" and (meta["notify"]=="pending" or unchanged),
+            "仅允许投递前绑定或重印原反重力待领实验单的配置")
     cmd=subprocess.list2cmdline([sys.executable,"-I","-S","-B","-X","utf8",
                                  str(Path(__file__).resolve()),host,meta["thread"],
                                  str(home),meta["event"],str(meta["generation"])])
@@ -85,15 +90,27 @@ def process(home,host,thread,event,generation,data,received):
                 return
         if (w.get("host"),w.get("thread"),w.get("generation"))!=(host,thread,generation):
             return
-        if m["phase"] not in ("claiming","claimed","confirmed","submitted"):
+        duplicate=(host=="codex" and m["phase"]=="paused" and w.get("channel")=="dual"
+                   and m["stop"]["proof"].get("source")=="codex.turn_aborted")
+        if not duplicate and m["phase"] not in ("claiming","claimed","confirmed","submitted"):
             return
         path=Path(w["path"])
         if host=="codex":
-            proof=interrupt(path,thread,event,w["offset"],data,continuation=w.get("continuation",False))
+            if w.get("channel") in ("hook","dual"):
+                # The turn was bound during claim. Never read a terminal event on the hook path.
+                if not w.get("turn") or data.get("turn_id")!=w["turn"]:
+                    return
+                proof={"source":"codex.Interrupt","turn":w["turn"],"reason":"interrupted"}
+            else:
+                proof=interrupt(path,thread,event,w["offset"],data,continuation=w.get("continuation",False))
         else:
             if Path(data.get("transcriptPath","")).expanduser().resolve()!=path:
                 return
-            turn=ag_turn(path,w["offset"],event)
+            if w.get("agy_continuation"):
+                from pull05.agy_continue import continuation_turn
+                turn=continuation_turn(path,w,event)
+            else:
+                turn=ag_turn(path,w["offset"],event)
             if not turn:
                 # A scoped cancellation with ambiguous attribution cannot authorize redispatch.
                 with b.transaction() as current:
@@ -109,12 +126,16 @@ def process(home,host,thread,event,generation,data,received):
 
 def main():
     received=time.time()
-    host,thread,home,event,generation=sys.argv[1:]
+    host,thread,*cases=sys.argv[1:]
     data=json.load(sys.stdin)
     if not scoped(data,host,thread):
         return
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-    process(Path(home),host,thread,event,int(generation),data,received)
+    if len(cases)!=3 and not (host=="codex" and len(cases)==6):
+        raise ValueError("invalid case binding")
+    for i in range(0,len(cases),3):
+        home,event,generation=cases[i:i+3]
+        process(Path(home),host,thread,event,int(generation),data,received)
 
 
 if __name__=="__main__":

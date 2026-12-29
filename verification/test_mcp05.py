@@ -18,12 +18,13 @@ class McpTest(unittest.TestCase):
                         stop_reason="paused", next_batch="c", last_effect="d")
         self.row = dict(line=1, latin="exemplum", chinese="例子", verdict="证据不足", note="样例")
         self.args = {"status": {"event": "e"}, "claim": {"event": "e"},
+                     "progress": {"event":"e","token":"t","line":1,"latin":"exemplum","chinese":"这是一条例子"},
                      "stop": {"event":"e","token":"t"},
                      "confirm": {"event": "e", "token": "t", "ack": self.ack},
                      "submit": {"event": "e", "token": "t",
                                 "answer": {"attempt": "n", "batch": "c", "rows": [self.row]}}}
 
-    def test_four_tools_share_cli_contract(self):
+    def test_tools_share_cli_contract(self):
         listed = dispatch(self.handler, rpc("tools/list"))["result"]["tools"]
         self.assertEqual(set(self.args), {tool["name"] for tool in listed})
         for name, arguments in self.args.items():

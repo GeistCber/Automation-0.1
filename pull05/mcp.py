@@ -12,6 +12,8 @@ TEXT = {"type": "string", "minLength": 1}
 TOOLS = {
     "status": ("查看事件状态，不领取任务。", obj({"event": TEXT})),
     "claim": ("领取指定事件并读取交接记忆。", obj({"event": TEXT})),
+    "progress": ("核对工作单中的一组逐字引文，只记录进度。",
+                 obj({"event":TEXT,"token":TEXT,"line":{"type":"integer"},"latin":TEXT,"chinese":TEXT})),
     "stop": ("收到原窗明确停止指令时撤销本次领取，不提交候选。",obj({"event":TEXT,"token":TEXT})),
     "confirm": ("复述交接记忆，通过核对后取得工作单。",
                 obj({"event": TEXT, "token": TEXT, "ack": ANSWER_SCHEMA})),

@@ -26,7 +26,11 @@ def verify(home,event):
                 and before["events"].count("native_stop")==before["events"].count("revoked")==1
                 and b.rt.state()["pending"]["status"]=="held","需要仅一次原生停止的实验实例")
         b.audit()
-        require(check(b)=="paused" and before==b.status(),"重复观察发生写入")
+        channel=b.meta().get("watch",{}).get("channel")
+        if channel=="dual" and before["stop"]["proof"]["source"]=="codex.Interrupt":
+            require("stop_duplicate" in before["events"],"仅收到钩子，不能用验收工具补写第二路")
+        require(check(b)==("hook_only" if channel=="hook" else "paused") and before==b.status(),
+                "重复观察发生写入")
         owner=b.meta()["thread"]
     with TemporaryDirectory(prefix="pause05-") as folder, patch("automation05.wake",
             side_effect=AssertionError("拒绝任何真实通知")) as sender:
