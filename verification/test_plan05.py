@@ -5,12 +5,15 @@ from contextlib import closing
 from pathlib import Path
 import json
 import shutil
+import sqlite3
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Barrier
 from unittest import TestCase
+from unittest.mock import patch
 
+from jobs.inventory.adapter import Inventory
 from pull05.dispatch import issue, wake
 from kernel03.graph import digest, load
 from pull05 import mcp, ownership, plan, relay, scheduler
@@ -76,6 +79,86 @@ class ControlPlane(TestCase):
         with self.assertRaisesRegex(ValueError, "定义已变化"):
             relay.deliver(self.home, event, 90)
         self.assertFalse(dbpath(self.home, event).exists())
+
+    def test_default_is_selected_once_per_event_even_after_restart(self):
+        original = load(Inventory.flow_path)
+        changed = self.home / "new-default.json"
+        replacement = {**original, "version": 2}
+        changed.write_text(json.dumps(replacement), encoding="utf-8")
+        event = self.enqueue()
+        with patch.object(Inventory, "flow_path", changed):
+            self.assertEqual(self.enqueue(), event)
+            with self.assertRaisesRegex(ValueError, "幂等键"):
+                relay.schedule(
+                    self.home, "audit-1", self.name, "codex", FIRST, "external", instruction="冲突"
+                )
+            other = relay.schedule(self.home, "audit-2", self.name, "codex", FIRST, "external")
+        with scheduler.Scheduler(self.home) as q:
+            self.assertEqual(q.get(event)["payload"]["flow_hash"], digest(original))
+            self.assertEqual(q.get(other)["payload"]["flow_hash"], digest(replacement))
+        with patch.object(Inventory, "flow_path", self.home / "missing.json"):
+            relay.deliver(self.home, event, 90)
+        with closing(Broker(self.home, event)) as b:
+            self.assertEqual(b.rt.graph(b.rt.state()), original)
+            self.assertEqual(b.seed["definition05"], self.d)
+
+    def test_inline_graph_is_already_frozen_by_definition(self):
+        graph = {**load(Inventory.flow_path), "version": 9}
+        plan.install(self.home, {**self.d, "version": 2, "flow": graph}, expected=self.before)
+        with patch.object(Inventory, "flow_path", self.home / "missing.json"):
+            event = self.order()
+        with closing(Broker(self.home, event)) as b:
+            self.assertEqual(b.rt.graph(b.rt.state()), graph)
+
+    def test_invalid_default_or_snapshot_write_failure_leaves_no_event(self):
+        broken = self.home / "broken.json"
+        broken.write_text("{}", encoding="utf-8")
+        with patch.object(Inventory, "flow_path", broken), self.assertRaises(ValueError):
+            self.enqueue()
+        with scheduler.Scheduler(self.home) as q:
+            q.db.execute(
+                "CREATE TRIGGER fail_snapshot BEFORE INSERT ON queued_flows "
+                "BEGIN SELECT RAISE(ABORT,'write failed'); END"
+            )
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "write failed"):
+            self.enqueue()
+        with scheduler.Scheduler(self.home) as q:
+            self.assertEqual(q.db.execute("SELECT count(*) FROM wake_events").fetchone()[0], 0)
+
+    def test_corrupt_or_missing_snapshot_never_falls_back_to_disk(self):
+        event = self.enqueue()
+        for statement in ("UPDATE queued_flows SET body='{}'", "DELETE FROM queued_flows"):
+            with self.subTest(statement=statement):
+                with scheduler.Scheduler(self.home) as q, q.box.atomic():
+                    q.db.execute(statement)
+                with self.assertRaisesRegex(ValueError, "快照"):
+                    relay.deliver(self.home, event, 90)
+                self.assertFalse(dbpath(self.home, event).exists())
+
+    def test_old_event_without_graph_needs_matching_compatibility_baseline(self):
+        payload = dict(
+            kind="pull",
+            name=self.name,
+            plan=self.before,
+            host="codex",
+            thread=FIRST,
+            instruction="",
+        )
+        with scheduler.Scheduler(self.home) as q:
+            event = q.enqueue("audit-1", "external", target=FIRST, scope=self.name, payload=payload)
+        self.assertEqual(self.enqueue(), event)
+        changed = self.home / "changed.json"
+        changed.write_text(
+            json.dumps({**load(Inventory.flow_path), "version": 2}), encoding="utf-8"
+        )
+        with patch.object(Inventory, "flow_path", changed):
+            with self.assertRaisesRegex(ValueError, "兼容基线"):
+                relay.deliver(self.home, event, 90)
+        self.assertFalse(dbpath(self.home, event).exists())
+        self.assertEqual(relay.deliver(self.home, event, 90)["delivery"]["status"], "mailbox")
+        with scheduler.Scheduler(self.home) as q:
+            self.assertEqual(len(q.box.attempts(event)), 1)
+            self.assertEqual(q.get(event)["payload"], payload)
 
     def test_binding_limit_and_remaining(self):
         with self.assertRaises(ValueError):

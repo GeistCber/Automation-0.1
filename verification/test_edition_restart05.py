@@ -58,16 +58,6 @@ class EditionRestartTests(TestCase):
             for host, thread in (("codex", sim.TARGET), ("antigravity", AG)):
                 plan.bind(self.home, host, thread, self.home)
                 queue.presence(thread, "online", ttl=300)
-        self.first = relay.schedule(
-            self.home,
-            "synthetic",
-            self.definition["name"],
-            "codex",
-            sim.TARGET,
-            "external",
-            instruction=INSTRUCTION,
-        )
-
         self.codex = root / "codex.jsonl"
         meta = {"id": sim.TARGET, "originator": "Codex Desktop", "model_provider": "openai"}
         append(self.codex, {"type": "session_meta", "payload": meta})
@@ -78,6 +68,17 @@ class EditionRestartTests(TestCase):
         stack.enter_context(patch.object(bridge, "_sidecar", return_value=self.ag))
         stack.enter_context(patch.object(bridge.hook, "registered_stop", return_value=True))
         self.signal = stack.enter_context(patch.object(bridge, "signal", return_value="pending"))
+
+    def schedule(self):
+        return relay.schedule(
+            self.home,
+            "synthetic",
+            self.definition["name"],
+            "codex",
+            sim.TARGET,
+            "external",
+            instruction=INSTRUCTION,
+        )
 
     def cli(self, *args, legacy=False, packet=None, error=None):
         """One command per process. No inherited host identity, site hooks or open database."""
@@ -371,9 +372,53 @@ class EditionRestartTests(TestCase):
             self.assertCountEqual([row[0] for row in events], [self.first, event])
 
     def test_legacy_claim_survives_process_exit_for_both_batches(self):
+        self.first = self.schedule()
         child, parent = self.first_batch(interrupt=False)
         self.second_batch(child, parent, interrupt=False)
 
     def test_resume_keeps_stored_first_batch_and_reissues_only_unfinished_second(self):
+        self.first = self.schedule()
         child, parent = self.first_batch(interrupt=True)
         self.second_batch(child, parent, interrupt=True)
+
+    def test_queued_graph_survives_two_default_changes_and_replay(self):
+        graph = load(adapter.Edition.flow_path)
+        self.first = self.schedule()
+        changed = self.client / "changed-default.json"
+        with patch.object(adapter.Edition, "flow_path", changed):
+            changed.write_text(encode({**graph, "version": 2}), encoding="utf-8")
+            self.assertEqual(self.schedule(), self.first)
+            child, parent = self.first_batch(interrupt=False)
+            changed.write_text(encode({**graph, "version": 3}), encoding="utf-8")
+            self.second_batch(child, parent, interrupt=False)
+        for event in (self.first, child):
+            with closing(Broker(self.home, event)) as b:
+                self.assertEqual(b.rt.graph(b.rt.state()), graph)
+                self.assertEqual(b.seed["definition05"], self.definition)
+
+    def test_pre_snapshot_queue_reuses_the_actual_parent_after_upgrade(self):
+        # The exact old event shape has neither an embedded graph nor a flow hash.
+        d = self.definition
+        payload = dict(
+            kind="pull",
+            name=d["name"],
+            plan=digest(d),
+            host="codex",
+            thread=sim.TARGET,
+            instruction=INSTRUCTION,
+            routes=[sim.TARGET, AG],
+            stage=0,
+        )
+        with scheduler.Scheduler(self.home) as queue:
+            self.first = queue.enqueue(
+                "synthetic", "external", target=sim.TARGET, scope=d["name"], payload=payload
+            )
+        self.assertEqual(self.schedule(), self.first)
+        child, parent = self.first_batch(interrupt=False)
+        with patch.object(adapter.Edition, "flow_path", self.client / "missing.json"):
+            self.second_batch(child, parent, interrupt=False)
+        with (
+            closing(Broker(self.home, self.first)) as first,
+            closing(Broker(self.home, child)) as last,
+        ):
+            self.assertEqual(first.rt.state()["flow"], last.rt.state()["flow"])

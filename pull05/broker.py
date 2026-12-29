@@ -145,6 +145,11 @@ def create(
             return event
     if definition and definition.get("native"):
         require(schedule_attempt, "原生定义只能通过独立调度进入")
+    queued_default = schedule_attempt is not None and flow is None
+    if queued_default:
+        from pull05.queued_flow import resolve
+
+        flow = resolve(home, event, schedule_attempt, definition, predecessor)
     seed = (
         adapter.seed_for(home, definition, predecessor)
         if hasattr(adapter, "seed_for")
@@ -154,7 +159,9 @@ def create(
         seed["fixed"]["source"]["attempt"] = migrate_attempt
     if predecessor:
         seed["predecessor"] = predecessor
-    seed.update(delivery05=limits, business05=business, scope05=adapter.scope(seed))
+    # The original bilingual adapter includes the default flow in its stop scope.
+    scope = adapter.scope(seed, digest(flow)) if queued_default else adapter.scope(seed)
+    seed.update(delivery05=limits, business05=business, scope05=scope)
     if definition is not None:
         require(
             type(definition) is dict and definition.get("business") == business, "业务与定义不一致"

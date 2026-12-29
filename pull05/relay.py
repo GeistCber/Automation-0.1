@@ -6,6 +6,7 @@ from contextlib import closing
 from pathlib import Path
 
 from kernel03.graph import digest, require
+from pull05 import queued_flow
 from pull05.broker import Broker, create, dbpath
 from pull05.events import Inbox
 from pull05.plan import active, check_binding, options, preflight, routes
@@ -32,7 +33,7 @@ def schedule(home, key, name, host, thread, trigger, *, due=None, instruction=""
         )
         payload.update(routes=routes(home, d), stage=0)
     with Scheduler(home) as q:
-        return q.enqueue(key, trigger, target=thread, scope=name, payload=payload, due=due)
+        return queued_flow.enqueue(q, key, trigger, payload, d, due)
 
 
 def _predecessor(home, q, row, d):

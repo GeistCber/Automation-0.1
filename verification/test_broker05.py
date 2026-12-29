@@ -14,10 +14,12 @@ from unittest.mock import Mock, patch
 
 from actions04.demo import demo_seed
 from jobs.descartes import Review
+from jobs.translation import Translation
 from kernel03.graph import digest
 from pull05 import broker
 from pull05.events import Inbox
-from pull05 import hook, monitor
+from pull05 import hook, monitor, plan, relay, scheduler
+from pull05.exercise import SAMPLES
 from pull05.delivery import notice, second_reading
 from pull05.dispatch import issue, follow
 from pull05.session import tools
@@ -890,6 +892,22 @@ class BrokerTest(TestCase):
         self.assertEqual(self.b.audit()["issued"], 2)
         with self.assertRaises(ValueError):
             self.call("submit", token=token, answer=self.answer)
+
+    def test_queued_translation_uses_frozen_flow_for_the_original_pause_scope(self):
+        definition = {**plan.read_definition(SAMPLES / "review-plan.json"), "scope": [1]}
+        plan.install(self.home, definition)
+        plan.bind(self.home, AGY, OTHER, self.home)
+        event = relay.schedule(self.home, "old-scope", definition["name"], AGY, OTHER, "external")
+        self.b.control("pause")
+        with scheduler.Scheduler(self.home) as q:
+            q.presence(OTHER, "online")
+        scheduler.run_once(self.home)
+        with patch.object(Translation, "flow_path", self.home / "unavailable.json"):
+            self.assertEqual(relay.deliver(self.home, event, 90)["delivery"], "suppressed")
+        with closing(broker.Broker(self.home, event)) as other:
+            self.assertEqual(other.scope, self.b.scope)
+            self.assertTrue(other.blocked())
+            self.assertEqual(other.status()["claims"], 0)
 
     def test_scope_blocks_other_host_and_new_event_but_not_other_batch(self):
         proof = self.synthetic_watch()

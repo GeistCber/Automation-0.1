@@ -57,6 +57,8 @@ class Scheduler:
                 scope TEXT PRIMARY KEY, reason TEXT NOT NULL, evidence TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS decisions(
                 event TEXT PRIMARY KEY, request TEXT NOT NULL, child TEXT UNIQUE);
+            CREATE TABLE IF NOT EXISTS queued_flows(
+                event TEXT PRIMARY KEY, plan TEXT NOT NULL, body TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS control_history(
                 scope TEXT NOT NULL, action TEXT NOT NULL,"""
             """ evidence TEXT NOT NULL, at REAL NOT NULL);

@@ -33,8 +33,8 @@ def valid(key):
     return isinstance(key, str) and re.fullmatch(r"[\w.-]{1,96}", key)
 
 
-def validate(g, contract):
-    """A state requests a named capability, waits for a signal, or ends the instance."""
+def validate_header(g):
+    """Check a graph's identity and entry point before task materials are available."""
     require(
         isinstance(g, dict) and set(g) == {"id", "version", "start", "states", "edges"},
         "定义须包含 id、version、start、states、edges",
@@ -48,6 +48,12 @@ def validate(g, contract):
         and isinstance(edges, list),
         "缺少入口或流转表",
     )
+    return nodes, edges
+
+
+def validate(g, contract):
+    """A state requests a named capability, waits for a signal, or ends the instance."""
+    nodes, edges = validate_header(g)
     finals = set()
     for key, node in nodes.items():
         require(
