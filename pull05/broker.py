@@ -727,7 +727,29 @@ class Broker:
             self.check_schedule(m)
         if self.output and choice == "approve":
             self.output.gate(self, m)
-        if self.rt.state()["mode"] != "closed":
+        s = self.rt.state()
+        if s["mode"] == "closed":
+            # Kernel commit succeeded but the matching delivery commit did not.
+            last = self.rt.history()[-1]
+            require(
+                last["kind"] == "transition" and last["detail"]["token"] == token,
+                "复核令牌不符",
+            )
+        elif s["pending"]["status"] == "received":
+            # Only finish the exact decision already persisted. Never ask the
+            # human action to run twice or infer a choice from an issued token.
+            receipt = {"decision": choice, "actor": "operator", "reviewed_hash": m["candidate"]}
+            require(
+                s["mode"] == "running"
+                and _effect(self.seed, s) == "decision"
+                and s["entry"] == s["pending"]["token"] == token
+                and choice in ("approve", "reject")
+                and s["pending"]["payload"] == receipt,
+                "已收复核回执与令牌、候选或人工决定冲突",
+            )
+            self.rt.observe(token, receipt)
+            self.rt.advance(token)
+        else:
             Host().decide(self.rt, token, choice, "operator")
         with self.transaction() as current:
             s = self.rt.state()
@@ -1103,7 +1125,21 @@ class Broker:
                 s["facts"]["evidence"] == evidence and s["facts"]["answer"] == m["answer"],
                 "执行证据不符",
             )
-            s = self.rt.step(lambda *_: {"proof": proof})
+            if s["pending"]["status"] == "issued":
+                # This particular local step only records the deterministic
+                # proof above. It never dispatches a model or external action.
+                self.audit()
+                require(
+                    s["mode"] == "running"
+                    and s["pending"]["token"] == s["entry"]
+                    and self.seed["contract"]["actions"][s["pending"]["action"]]["writes"]
+                    == ["proof"],
+                    "无法确认中断的本地验收动作",
+                )
+                self.rt.observe(s["entry"], {"proof": proof})
+                s = self.rt.advance(s["entry"])
+            else:
+                s = self.rt.step(lambda *_: {"proof": proof})
         require(
             _effect(self.seed, s) == "decision"
             and s["facts"].get("proof") == self._proof(m, evidence),

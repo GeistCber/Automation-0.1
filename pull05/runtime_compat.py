@@ -10,7 +10,7 @@ from kernel03.graph import digest
 
 ORIGINAL_CODE = "0fffaa972a309b110ea5f047e5f89ae67c52610bc23de0004d898da51c4bb530"
 ADMISSION = {
-    "pull05/broker.py": "d43d3b69b3b6054b6f0423a4ebc92a20ed56b01196ef9b9e87724c7d0f3aa3f5",
+    "pull05/broker.py": "d226519d88ddcdb1df6a58f57d0d376970c47c9acaf6a6885bafa0da5209be8a",
     "pull05/bridge.py": "94e3cedbf8a31397358064b93c446fb88bbe6d338446226d24158c6dda7ee827",
     "pull05/plan.py": "f7c5c0df0aa20f5b5e4a69e6d3d4aa260509cd69ef32ddf26299734b1a3dd9ea",
     "pull05/relay.py": "71bbc1e5d925b1772d94c60be14e72aeb1596b05c6a2811f7edf0470dbc083cf",
