@@ -20,7 +20,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default="demo",
         choices=(
             "demo agent mcp prime emit hook-spec wake watch wait list status report "
-            "pause resume correct verify decide resolve-issue audit"
+            "pause resume correct verify decide resolve-issue audit retry-budget"
         ).split(),
     )
     parser.add_argument("--home", type=Path)
@@ -29,6 +29,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--event")
     parser.add_argument("--key")
     parser.add_argument("--plan", help="副本中已显式安装的定义名")
+    parser.add_argument("--from-plan", help="超限事件的原计划摘要")
+    parser.add_argument("--to-plan", help="明确核准的新预算计划摘要")
     parser.add_argument("--remaining", type=float, help="本次操作前实测的剩余额度百分比")
     parser.add_argument(
         "--local-outbox", action="store_true", help="定义式工作单只入本机待领队列，不启动任何客户端"
@@ -59,6 +61,13 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--desktop-outbox", action="store_true", help="只返回原生定向消息，由当前个人区主对话投递"
     )
     args = parser.parse_args(argv)
+    if args.op == "retry-budget":
+        require(
+            args.event and args.from_plan and args.to_plan and args.text.strip() and not args.send,
+            "需要超限事件、原计划与新计划摘要及明确依据，不能同时发送",
+        )
+    else:
+        require(args.from_plan is None and args.to_plan is None, "仅预算恢复可指定计划摘要")
     if args.op == "resolve-issue":
         require(args.issue and args.text.strip() and args.token, "需要疑点标识、处理依据和复核令牌")
     else:

@@ -1,0 +1,27 @@
+"""Reviewed runtime upgrade for the original 0.5 implementation set.
+
+The release digest, prompt and all business files remain immutable. Resolve
+the complete old code map to one runtime, never a per-file choice of versions.
+An unrelated or incomplete map receives no substitutions.
+"""
+
+from kernel03.graph import digest
+
+
+ORIGINAL_CODE = "0fffaa972a309b110ea5f047e5f89ae67c52610bc23de0004d898da51c4bb530"
+ADMISSION = {
+    "pull05/broker.py": "d43d3b69b3b6054b6f0423a4ebc92a20ed56b01196ef9b9e87724c7d0f3aa3f5",
+    "pull05/bridge.py": "94e3cedbf8a31397358064b93c446fb88bbe6d338446226d24158c6dda7ee827",
+    "pull05/plan.py": "f7c5c0df0aa20f5b5e4a69e6d3d4aa260509cd69ef32ddf26299734b1a3dd9ea",
+    "pull05/relay.py": "71bbc1e5d925b1772d94c60be14e72aeb1596b05c6a2811f7edf0470dbc083cf",
+    "pull05/packages.py": "88334f40e4bda621b21e7b6e5edf041ca9c40cabe6b8da9d9a6aa630471d221e",
+    "pull05/dispatch.py": "fe6c3370a1230be783cec1270a6105df68457a86db295fc7badcfd499875b268",
+    "pull05/material.py": "90715bb8ac3837d30e281464a62bb0466538d33acfa5d7ef7bf1674406779b10",
+    "pull05/publication.py": "4742509542ee9549626a47b19d3e334543ac13dc6621accbe515e425b73bbf97",
+}
+
+
+def installed_code(code):
+    if digest(code) == ORIGINAL_CODE:
+        return {**code, **ADMISSION}
+    return code

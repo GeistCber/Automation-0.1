@@ -18,7 +18,7 @@ from jobs.registry import (
 )
 from kernel03.graph import digest, encode, require, load
 from kernel03.runtime import Runtime, uid
-from pull05 import correction, packages
+from pull05 import correction, material, packages, publication
 from pull05.delivery import UUID
 
 
@@ -43,30 +43,6 @@ def business_adapter(name):
 def _effect(seed, state):
     pending = state.get("pending") or {}
     return seed["grants"].get(pending.get("action"))
-
-
-def _check_limits(adapter, seed, host, instruction, request=None):
-    limits = seed["delivery05"]
-    require(
-        host in limits["allowed_hosts"] and adapter.size(seed) <= limits["max_rows"],
-        "宿主未经授权或批量超限",
-    )
-    if seed.get("definition05"):
-        from pull05.plan import validate_seed
-
-        validate_seed(seed["definition05"], seed, host, instruction)
-    if request is not None:
-        payload = request
-        if seed.get("definition05"):
-            payload = [
-                request,
-                seed["fixed"]["handoff"]["view"],
-                seed["definition05"]["terms"],
-                seed["issues"],
-                instruction,
-                seed.get("predecessor"),
-            ]
-        require(len(encode(payload).encode()) <= limits["max_request_bytes"], "材料预算超限")
 
 
 def dbpath(home: Path, event: str) -> Path:
@@ -126,24 +102,28 @@ def create(
     if schedule_attempt is not None:
         require(definition and re.fullmatch("[0-9a-f]{32}", schedule_attempt), "需要有效调度尝试")
     path = dbpath(home, event)
-    if path.exists():
-        with closing(Broker(home, event)) as b:
-            m = b.meta()
+
+    def check_existing():
+        with closing(Runtime(path, readonly=True)) as old:
+            m, state, previous = publication.inspect_order(old, event)
             require(
                 (m["host"], m["thread"], m["instruction"]) == (host, thread, instruction)
-                and b.seed.get("predecessor") == predecessor
-                and b.business == business
-                and b.seed.get("definition05") == definition
+                and previous.get("predecessor") == predecessor
+                and previous.get("business05", "translation") == business
+                and previous.get("definition05") == definition
                 and m.get("schedule_attempt") == schedule_attempt
-                and (rules is None or b.rules == rules)
-                and (flow is None or digest(flow) == b.rt.state()["flow"])
+                and (rules is None or previous["delivery05"] == rules)
+                and (flow is None or digest(flow) == state["flow"])
                 and (
                     migrate_attempt is None
-                    or b.seed["fixed"]["source"]["attempt"] == migrate_attempt
+                    or previous["fixed"]["source"]["attempt"] == migrate_attempt
                 ),
                 "重复事件内容冲突",
             )
-            return event
+
+    if path.exists():
+        check_existing()
+        return event
     if definition and definition.get("native"):
         require(schedule_attempt, "原生定义只能通过独立调度进入")
     pin = (
@@ -175,17 +155,25 @@ def create(
             type(definition) is dict and definition.get("business") == business, "业务与定义不一致"
         )
         seed["definition05"] = definition
-    _check_limits(adapter, seed, host, instruction)
+    material.scope(adapter, seed, host, instruction)
     flow = load(adapter.flow_path) if flow is None else flow
     bound = adapter.bind(seed, flow)
-    with closing(Runtime(path, create=True)) as db:
+    with publication.build(path, event, check_existing) as db:
         db.initialize(bound, flow)
         db.control("resume")
         s = adapter.prepare(db)
         require(_effect(bound, s) == "model" and s["pending"]["status"] == "ready", "工作单未就绪")
         if pin:
             adapter.check_request(seed, s["facts"]["request"])
-        _check_limits(adapter, seed, host, instruction, s["facts"]["request"])
+        material.confirmation(
+            adapter,
+            seed,
+            dict(host=host, instruction=instruction),
+            s["facts"]["request"],
+            {},
+            False,
+            preview=True,
+        )
         db.db.executescript("""
           CREATE TABLE binding(one INTEGER PRIMARY KEY CHECK(one=1),body TEXT NOT NULL);
           CREATE TABLE delivery(seq INTEGER PRIMARY KEY,kind TEXT,at REAL,detail TEXT);
@@ -219,12 +207,15 @@ class Broker:
         self.home = safe_home(home)
         self.rt = Runtime(dbpath(self.home, event))
         self.sql = self.rt.db
-        self.seed = self.rt.inputs(self.rt.state())
+        try:
+            _, _, self.seed = publication.inspect_order(self.rt, event)
+        except BaseException:
+            self.rt.close()
+            raise
         self.rules = self.seed["delivery05"]
         self.business = self.seed.get("business05", "translation")
         self.adapter = business_adapter(self.business)
         self.output = output_for(self.business)
-        require(self.meta()["event"] == event, "错库")
         # A retry key, thread or provider is not a new business assignment.
         self.scope = self.seed.get("scope05") or self.adapter.scope(
             self.seed, self.rt.state()["flow"]
@@ -502,6 +493,20 @@ class Broker:
             }
         }
 
+    def check_budget(self, m):
+        material.confirmation(
+            self.adapter,
+            self.seed,
+            m,
+            self.rt.state()["facts"]["request"],
+            self.resume_info(m),
+            self.read_only(m),
+            preview=True,
+        )
+
+    def _over_budget(self, m, error):
+        self._hold(m, "material_budget", {"required": error.required, "limit": error.limit})
+
     def notify(self, send, *, schedule_attempt=None) -> dict:
         """Commit an unknown outcome before external I/O so a crash cannot trigger a resend.
 
@@ -514,6 +519,7 @@ class Broker:
                 return {"status": "suppressed"}
             self.check_schedule(m, initial=schedule_attempt)
             if self.seed.get("definition05"):
+                self.check_budget(m)
                 # An in-process delivery needs no out-of-transaction I/O.
                 result = send(m["host"], m["thread"], m["event"])
                 m["notify"] = result["status"]
@@ -533,6 +539,7 @@ class Broker:
 
     def control(self, op: str, *, text="", host=None, thread=None):
         """Apply an operator pause, correction or resume under the binding transaction."""
+        denied = None
         if op in ("correct", "resume"):
             self.ensure_package()
         with self.transaction() as m:
@@ -606,22 +613,19 @@ class Broker:
                         require(len(text) <= 180, "恢复指令过长")
                         if text != m["instruction"]:
                             correction.revise(m, self.rt.state()["facts"]["request"], text)
-                    _check_limits(
-                        self.adapter,
-                        self.seed,
-                        m["host"],
-                        m["instruction"],
-                        self.rt.state()["facts"]["request"],
-                    )
+                    self.check_budget(m)
             elif op == "correct":
                 require(
                     m["phase"] in ("claimed", "confirmed") and 0 < len(text) <= 180, "纠正不可用"
                 )
-                _check_limits(
-                    self.adapter, self.seed, m["host"], text, self.rt.state()["facts"]["request"]
-                )
                 correction.revise(m, self.rt.state()["facts"]["request"], text)
                 m["phase"] = "claimed"
+                try:
+                    self.check_budget(m)
+                except material.MaterialBudget as exc:
+                    # An explicit correction retires the old authority even if it cannot fit.
+                    self._over_budget(m, exc)
+                    denied = exc
             else:
                 raise ValueError("控制命令无效")
             self.log(
@@ -630,6 +634,8 @@ class Broker:
                 instruction=m["instruction"],
                 **({"correction": m["correction"]} if "correction" in m else {}),
             )
+        if denied is not None:
+            raise denied
         return self.status()
 
     def audit(self):
@@ -748,6 +754,7 @@ class Broker:
         issues work, then recheck the lease before exposing its token to the caller.
         """
         require(args["event"] == self.meta()["event"], "错误事件")
+        denied = None
         if name not in ("stop", "status"):
             self.ensure_package()
         with self.transaction() as binding:
@@ -767,8 +774,15 @@ class Broker:
             if name == "claim":
                 state = self._begin_claim(binding, worker_mode)
             elif name not in ("confirm", "submit") or not self._stale_request(binding, name, args):
-                return self._handle_lease_command(binding, name, args)
+                try:
+                    return self._handle_lease_command(binding, name, args)
+                except material.MaterialBudget as exc:
+                    # Previously issued orders may predate admission checks.
+                    self._over_budget(binding, exc)
+                    denied = exc
 
+        if denied is not None:
+            raise denied
         # A rejected stale request must still commit its revocation / draft fingerprint.
         require(name == "claim", "提交令牌失效，纠正后须重新确认并核对答复")
         return self._finish_claim(binding, state)
@@ -831,9 +845,7 @@ class Broker:
             and state["pending"]["status"] in ("ready", "issued"),
             "版本不符",
         )
-        _check_limits(
-            self.adapter, self.seed, host, binding["instruction"], state["facts"]["request"]
-        )
+        self.check_budget(binding)
         self.check_material()
         self._bind_claim_turn(binding)
         reserve(self, binding)
@@ -915,22 +927,16 @@ class Broker:
         handoff = self.seed["fixed"]["handoff"]
         self.adapter.check_ack(handoff, args["ack"])
         self.check_material()
+        response = material.confirmation(
+            self.adapter,
+            self.seed,
+            binding,
+            self.rt.state()["facts"]["request"],
+            self.resume_info(binding),
+            self.read_only(binding),
+            preview=False,
+        )
         binding.update(phase="confirmed", ack=args["ack"])
-        definition = self.seed.get("definition05")
-        response = {
-            "current_status": self.adapter.confirm_status,
-            **({"terms": definition["terms"]} if definition else {}),
-            **self.resume_info(binding),
-            "predecessor": self.seed.get("predecessor"),
-            "instruction": binding["instruction"],
-            "prior_open_questions": self.seed["issues"],
-            "work": correction.check(binding, self.rt.state()["facts"]["request"]),
-            **correction.issue(binding, self.read_only(binding)),
-            "next": self.adapter.confirm_next(self.read_only(binding)),
-        }
-        if definition:
-            byte_count = len(encode([handoff["view"], response]).encode())
-            require(byte_count <= self.rules["max_request_bytes"], "交接和工作材料合计超出预算")
         receipt = {}
         if "correction" in binding:
             public = {k: v for k, v in response.items() if k != "submit_token"}

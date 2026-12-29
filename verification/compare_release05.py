@@ -20,6 +20,7 @@ BASELINES = {
     "d03180bef1f617a4eef10b93340684dc838b10d4f113349899dac72bf0af1582": "04",
     "6927fd52551a09c2073761344b8d5746043d645508c3d7a3fec1fb8c8397054d": "05",
     "c34f7bce46a38a2043629e62e42b3be07563aa1f46b98b42bfc5f1a181e79a29": "06",
+    "3a1ce271ba4eac3c4b65ec2e4ec1b9ec40a7f4a36093f9c6e29cae60f3339c2b": "07",
 }
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -221,7 +222,7 @@ def compare(archive):
     data = archive.read_bytes()
     baseline = BASELINES.get(sha256(data).hexdigest())
     if not baseline:
-        raise ValueError("不是已核对的 04、05 或 06 号归档，未运行")
+        raise ValueError("不是已核对的工程归档，未运行")
     with TemporaryDirectory() as tmp:
         parent = Path(tmp).resolve()
         old, new = parent / "original", parent / "current"

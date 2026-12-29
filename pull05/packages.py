@@ -55,7 +55,9 @@ def _load(catalog, pin):
         and manifest["code"],
         "清单、接口或版本不符",
     )
-    for name, expected in manifest["code"].items():
+    from pull05.runtime_compat import installed_code
+
+    for name, expected in installed_code(manifest["code"]).items():
         data = _file(CODE_ROOT, name).read_bytes().replace(b"\r\n", b"\n")
         require(sha256(data).hexdigest() == expected, "执行实现已变 " + name)
     # Skills are approved data dependencies, never executable paths or global lookups.

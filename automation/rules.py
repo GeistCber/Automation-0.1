@@ -56,6 +56,7 @@ def _bound(home, event):
     from jobs.registry import safe_home
     from kernel03.runtime import Runtime
     from pull05.broker import dbpath
+    from pull05.runtime_compat import installed_code
 
     with closing(Runtime(dbpath(safe_home(home), event), readonly=True)) as rt:
         rt.audit()
@@ -80,6 +81,7 @@ def _bound(home, event):
         binding=pin,
         path=str(folder),
         code=manifest["code"],
+        verified_code=installed_code(manifest["code"]),
         flow=state["flow"],
         request=digest(state["facts"]["request"]),
         candidate=meta.get("candidate"),

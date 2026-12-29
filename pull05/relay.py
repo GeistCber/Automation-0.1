@@ -2,10 +2,13 @@
 
 import argparse
 import json
+import time
 from contextlib import closing
 from pathlib import Path
 
-from kernel03.graph import digest, require
+from kernel03.graph import digest, encode, require
+from pull05.material import MaterialBudget
+from pull05.publication import IncompleteOrder
 from pull05 import queued_flow
 from pull05.broker import Broker, create, dbpath
 from pull05.events import Inbox
@@ -112,52 +115,101 @@ def _receipt(home, row):
         return True
 
 
+def _wait(home, q, row, error):
+    """After inbox rollback, record a failed admission only against the same live attempt."""
+    event = row["event"]
+    with q.box.atomic():
+        current = q.get(event)
+        if (
+            current["hold"]
+            or current["state"] != "uncertain"
+            or current["attempt"] != row["attempt"]
+            or current["payload"] != row["payload"]
+        ):
+            return
+        if isinstance(error, MaterialBudget) and not dbpath(home, event).exists():
+            p = row["payload"]
+            evidence = encode(
+                dict(
+                    kind="material_budget",
+                    event=event,
+                    attempt=row["attempt"],
+                    plan=p["plan"],
+                    payload=digest(p),
+                    required=error.required,
+                    limit=error.limit,
+                )
+            )
+            q.db.execute(
+                "INSERT INTO control_history VALUES(?,?,?,?)",
+                (row["scope"], "material_budget", evidence, time.time()),
+            )
+        else:
+            evidence = encode(dict(event=event, attempt=row["attempt"], reason=str(error)))
+        q.hold(row["scope"], "wait", evidence)
+
+
 def deliver(home, event, remaining):
+    with Scheduler(home) as q:
+        row = q.get(event)
+        try:
+            return _deliver(home, event, remaining, q, row)
+        except (MaterialBudget, IncompleteOrder) as exc:
+            _wait(home, q, row, exc)
+            raise
+
+
+def _deliver(home, event, remaining, q, row):
     """Hand off exactly the queued event; operator supplies fresh available quota."""
     from pull05.dispatch import issue
 
-    with Scheduler(home) as q:
-        row = q.get(event)
-        p = row["payload"]
+    p = row["payload"]
+    require(
+        p.get("kind") == "pull"
+        and row["state"] == "uncertain"
+        and not row["hold"]
+        and row["target"] == p["thread"]
+        and row["scope"] == p["name"]
+        and any(
+            x["event"] == event and x["attempt"] == row["attempt"] for x in q.mail(row["target"])
+        ),
+        "没有可投递的本机待办",
+    )
+    if _receipt(home, row):
+        q.reconcile(event, row["attempt"], "delivered", "local mailbox " + event)
+        return {"event": event, "delivery": {"status": "reconciled"}}
+    d = queued_definition(home, p)
+    require(digest(d) == p["plan"], "排队后定义已变化，需人工核对，不能套用新权限")
+    preflight(d, p["host"], row["trigger"], remaining)
+    check_binding(home, p["host"], p["thread"])
+    parent = _predecessor(home, q, row, d)
+    with Inbox(home / "inbox05.sqlite3") as box, box.atomic():
+        current = q.get(event)
         require(
-            p.get("kind") == "pull"
-            and row["state"] == "uncertain"
-            and not row["hold"]
-            and row["target"] == p["thread"]
-            and row["scope"] == p["name"]
-            and any(
-                x["event"] == event and x["attempt"] == row["attempt"]
-                for x in q.mail(row["target"])
-            ),
-            "没有可投递的本机待办",
+            current["attempt"] == row["attempt"]
+            and not current["hold"]
+            and current["state"] == "uncertain"
+            and current["payload"] == p,
+            "工作单或授权已变化，停止本次投递",
         )
-        if _receipt(home, row):
-            q.reconcile(event, row["attempt"], "delivered", "local mailbox " + event)
-            return {"event": event, "delivery": {"status": "reconciled"}}
-        d = queued_definition(home, p)
-        require(digest(d) == p["plan"], "排队后定义已变化，需人工核对，不能套用新权限")
-        preflight(d, p["host"], row["trigger"], remaining)
-        check_binding(home, p["host"], p["thread"])
-        parent = _predecessor(home, q, row, d)
-        with Inbox(home / "inbox05.sqlite3") as box, box.atomic():
-            box.put("scheduled/" + event, row["trigger"], p, event=event, due=row["original_due"])
-            create(
-                home,
-                p["host"],
-                p["thread"],
-                instruction=p["instruction"],
-                event=event,
-                predecessor=parent,
-                schedule_attempt=row["attempt"],
-                **options(d),
-            )
-        require(not q.get(event)["hold"], "调度已暂停")
-        result = issue(
-            home, event, remaining=remaining, local_outbox=True, schedule_attempt=row["attempt"]
+        box.put("scheduled/" + event, row["trigger"], p, event=event, due=row["original_due"])
+        create(
+            home,
+            p["host"],
+            p["thread"],
+            instruction=p["instruction"],
+            event=event,
+            predecessor=parent,
+            schedule_attempt=row["attempt"],
+            **options(d),
         )
-        if isinstance(result["delivery"], dict) and result["delivery"]["status"] == "mailbox":
-            q.reconcile(event, row["attempt"], "delivered", "local mailbox " + event)
-        return result
+    require(not q.get(event)["hold"], "调度已暂停")
+    result = issue(
+        home, event, remaining=remaining, local_outbox=True, schedule_attempt=row["attempt"]
+    )
+    if isinstance(result["delivery"], dict) and result["delivery"]["status"] == "mailbox":
+        q.reconcile(event, row["attempt"], "delivered", "local mailbox " + event)
+    return result
 
 
 def finish(home, event, next_target=None):

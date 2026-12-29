@@ -15,6 +15,7 @@ from automation import catalog
 from jobs.compatibility import BUSINESS, BUILTIN
 from kernel03.graph import digest, encode, load
 from pull05 import packages
+from pull05.runtime_compat import installed_code
 
 
 def fingerprint(data):
@@ -186,7 +187,7 @@ class CatalogTests(TestCase):
         self.assertEqual(BUSINESS, "edition")
         old = Path("extensions") / BUILTIN.name / BUILTIN.default / "manifest.json"
         original = load(self.original / old)
-        for rel in [old, *original["code"]]:
+        for rel in [old, *installed_code(original["code"])]:
             target = self.app / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(self.original / rel, target)

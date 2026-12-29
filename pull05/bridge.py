@@ -30,6 +30,7 @@ def _eligible(b, m):
     )
     b.check_schedule(m)
     plan.check_binding(b.home, m["host"], m["thread"], b.home)
+    b.check_budget(m)
     b.check_material()
     return d
 

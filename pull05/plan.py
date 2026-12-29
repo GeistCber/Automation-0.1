@@ -128,7 +128,7 @@ def graph_for(d):
     return check(d)["flow"]
 
 
-def validate_seed(d, seed, host, instruction):
+def minimum_bytes(d, seed, host, instruction):
     check(d)
     require(host in d["allowed_hosts"], "该定义未授权此执行者")
     allowed = d["scope"]
@@ -139,7 +139,11 @@ def validate_seed(d, seed, host, instruction):
     require(
         adapter_for(d["business"]).authorized_scope(seed) == allowed, "材料与已授权的批次范围不一致"
     )
-    size = len(encode([seed["fixed"], d["terms"], instruction, seed.get("issues", [])]).encode())
+    return len(encode([seed["fixed"], d["terms"], instruction, seed.get("issues", [])]).encode())
+
+
+def validate_seed(d, seed, host, instruction):
+    size = minimum_bytes(d, seed, host, instruction)
     require(size <= d["limits"]["max_request_bytes"], "最小上下文超出字节预算")
 
 

@@ -53,6 +53,10 @@ def _dispatch(args):
         return demo()
     require(options.home, "需要专用副本")
     home = safe_home(options.home)
+    if op == "retry-budget":
+        from .budget_retry import retry
+
+        return retry(home, options.event, options.from_plan, options.to_plan, options.text)
     if op == "list":
         return commands.list_jobs(home)
     if op == "prime":

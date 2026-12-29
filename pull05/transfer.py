@@ -18,7 +18,13 @@ FORMAT = "business-checkpoint-05/1"
 CORRECTED_FORMAT = "business-checkpoint-05/2"
 LIMIT = 262144
 PHASES = {"paused", "submitted", "review", "closed"}
-REASONS = {"manual_hold", "window_request", "native_interrupt", "reconcile_cancel"}
+REASONS = {
+    "manual_hold",
+    "window_request",
+    "native_interrupt",
+    "reconcile_cancel",
+    "material_budget",
+}
 SOURCES = {"codex.Interrupt", "codex.turn_aborted", "antigravity.Stop"}
 HEX = re.compile("[a-f0-9]{64}")
 

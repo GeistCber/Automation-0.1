@@ -201,3 +201,30 @@ class ExecutionPackageTests(TestCase):
 
     def test_merge_change(self):
         self.check_code_drift("pull05/ownership.py", "merge")
+
+    def test_runtime_upgrade_requires_the_entire_reviewed_set(self):
+        from pull05.runtime_compat import installed_code
+
+        original = self.original["code"]
+        current = installed_code(original)
+        self.assertEqual(current["jobs/edition/adapter.py"], original["jobs/edition/adapter.py"])
+        self.assertNotEqual(current["pull05/broker.py"], original["pull05/broker.py"])
+        other = dict(original, extra="unknown")
+        self.assertEqual(installed_code(other), other)
+        root = self.flow.client / "runtime"
+        source = packages.CODE_ROOT
+        for name in current:
+            path = root / name
+            path.parent.mkdir(exist_ok=True, parents=True)
+            shutil.copyfile(packages.CODE_ROOT / name, path)
+        with patch.object(packages, "CODE_ROOT", root):
+            packages.bind(Edition(), {})
+            for name in ("pull05/broker.py", "pull05/material.py", "pull05/publication.py"):
+                path = root / name
+                with self.subTest(dependency=name):
+                    try:
+                        shutil.copyfile(root / "pull05" / "plan.py", path)
+                        with self.assertRaisesRegex(packages.Unavailable, name):
+                            packages.bind(Edition(), {})
+                    finally:
+                        shutil.copyfile(source / name, path)

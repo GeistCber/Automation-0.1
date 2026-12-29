@@ -73,6 +73,8 @@ def issue(
             check_binding(home, m["host"], m["thread"])
             trigger = "manual" if m["generation"] > 1 else box.get(event)["trigger"]
             preflight(definition, m["host"], trigger, remaining)
+            b.ensure_package()
+            b.check_budget(m)
         else:
             require(not local_outbox, "本地受限入口需要定义快照")
         if unavailable(b):
