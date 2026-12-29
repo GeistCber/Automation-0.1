@@ -1,6 +1,6 @@
 """Compose explicitly installed releases with the frozen pull05 interface."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from functools import partial
 from hashlib import sha256
 from threading import RLock
@@ -20,11 +20,16 @@ _builtin_jobs = dict(JOBS)
 def _external_job(business, version, expected):
     """Run only the reviewed entry bytes. No sys.path lookup, pyc or input-supplied path."""
     folder, manifest = catalog.verify(business, version)
+    return _job(business, version, expected, folder, manifest)
+
+
+def _job(business, version, expected, folder, manifest):
     require(digest(manifest) == expected, "扩展登记在核验期间改变")
 
     def local(name):
         entry = folder / name
-        key = entry.relative_to(packages.CODE_ROOT).as_posix()
+        relative = entry.relative_to(folder).as_posix()
+        key = f"extensions/{manifest['id']}/{version}/{relative}"
         require(key in manifest["code"] and entry.suffix == ".py", "未登记的扩展模块")
         catalog._independent(entry)
         data = entry.read_bytes().replace(b"\r\n", b"\n")
@@ -53,7 +58,7 @@ def _compatible(base, job):
     )
 
 
-def _base(business, record):
+def _base(business, record, previews=None):
     if business in _builtin_jobs:
         return _builtin_jobs[business]
     # Scope and MCP contracts precede binding. Use the original installed interface,
@@ -61,6 +66,21 @@ def _base(business, record):
     for version, expected in record["approved"].items():
         try:
             return _external_job(business, version, expected)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    # A standalone job needs its tool schema before a broker can validate the pin.
+    # No installation is restored while merely assembling that schema.
+    for version, expected in record["approved"].items():
+        try:
+            with ExitStack() as active:
+                folder, manifest = active.enter_context(
+                    catalog.preview(business, version, expected)
+                )
+                job = _job(business, version, expected, folder, manifest)
+                if previews is not None:
+                    # Scope checks may consult package-local data before the first bind.
+                    previews.enter_context(active.pop_all())
+                return job
         except (OSError, ValueError, KeyError, TypeError):
             continue
     raise packages.Unavailable("没有可核验的业务接口，保留原单待核")
@@ -114,6 +134,7 @@ class _Adapter:
             record["default"],
             original.legacy if original else "",
             _Approvals({**(original.approved if original else {}), **record["approved"]}),
+            restore_missing=partial(catalog.restore, business),
         )
 
     def __getattr__(self, name):
@@ -152,7 +173,7 @@ class _Output:
 @contextmanager
 def registered():
     """One CLI process sees one registration set. No persistent edits to the registry."""
-    with _lock:
+    with _lock, ExitStack() as previews:
         current = catalog.records()
         if not current:
             yield
@@ -164,7 +185,7 @@ def registered():
                 if business not in _builtin_jobs and not record["approved"]:
                     continue
                 try:
-                    base = _base(business, record)
+                    base = _base(business, record, previews)
                 except packages.Unavailable:
                     # Don't break unrelated business or silently fall back to another engine.
                     continue

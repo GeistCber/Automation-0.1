@@ -301,6 +301,131 @@ def _published(expected):
         marker.rmdir()
 
 
+def _cache_table(db):
+    return db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='release_cache'"
+    ).fetchone()
+
+
+def _cache(db, folder, expected):
+    """Keep the reviewed bytes in the same transaction as registration or first retention."""
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS release_cache("
+        "hash TEXT, path TEXT, body BLOB NOT NULL, raw_hash TEXT NOT NULL, PRIMARY KEY(hash,path))"
+    )
+    if db.execute("SELECT 1 FROM release_cache WHERE hash=?", (expected,)).fetchone():
+        return
+    _, files = _inspect(folder, expected)
+    for name in sorted(files):
+        _independent(folder / name)
+        data = (folder / name).read_bytes()
+        db.execute(
+            "INSERT INTO release_cache VALUES(?,?,?,?)",
+            (expected, name, data, sha256(data).hexdigest()),
+        )
+
+
+def _retained(db, business, version, expected):
+    return db.execute(
+        "SELECT 1 FROM history WHERE action='retained' AND business=? AND version=? AND hash=?",
+        (business, version, expected),
+    ).fetchone()
+
+
+def _recovery_target(db, business, version, expected):
+    """Neither cached data nor an old audit record independently authorizes restoration."""
+    item = _records(db).get(business)
+    require(
+        item
+        and item["approved"].get(version) == expected
+        and _retained(db, business, version, expected),
+        "只有登记且已引用的版本可以恢复",
+    )
+    require(not _slot("withdraw", expected).exists(), "撤销中的版本不可恢复")
+    target = packages.PACKAGE_ROOT / item["id"] / version
+    _independent(target.parent, directory=True, optional=True)
+    _independent(target, directory=True, optional=True)
+    return target, item
+
+
+def _unpack(db, ready, business, version, expected):
+    """Write only names derived from the verified manifest, never paths supplied by rows."""
+    require(_cache_table(db), "没有旧版本缓存，请恢复原受信目录")
+    files = {
+        name: (body, checksum)
+        for name, body, checksum in db.execute(
+            "SELECT path,body,raw_hash FROM release_cache WHERE hash=?", (expected,)
+        )
+    }
+
+    def put(name):
+        data, checksum = files[name]
+        require(type(data) is bytes and sha256(data).hexdigest() == checksum, "缓存文件损坏")
+        path = ready / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("xb") as stream:
+            stream.write(data)
+
+    require("manifest.json" in files, "缓存清单缺失")
+    put("manifest.json")
+    manifest = _manifest(ready)
+    require(
+        digest(manifest) == expected
+        and manifest["business"] == business
+        and manifest["version"] == version,
+        "缓存清单与原版不符",
+    )
+    names = dict(_assets(manifest))
+    require(set(files) == {"manifest.json", *names}, "缓存文件不完整或含未登记文件")
+    for name in names:
+        put(name)
+    return _inspect(ready, expected)[0]
+
+
+@contextmanager
+def preview(business, version, expected):
+    """Build a transient interface for a missing custom job without reinstalling it."""
+    with TemporaryDirectory() as staging:
+        ready = Path(staging).resolve() / "preview"
+        with _database() as db:
+            target, _ = _recovery_target(db, business, version, expected)
+            require(not target.exists(), "版本目录已存在，禁止从缓存加载")
+            manifest = _unpack(db, ready, business, version, expected)
+            require(manifest["id"] == target.parent.name, "缓存业务目录不符")
+        yield ready, manifest
+
+
+def restore(business, version, expected):
+    """Restore only an entirely missing retained release, never a damaged installation."""
+    with _database(write=True) as db:
+        target, item = _recovery_target(db, business, version, expected)
+        if target.exists():
+            # Another process may have completed the exact same restoration.
+            _verified(business, version, {business: item})
+            return
+        with TemporaryDirectory(dir=packages.PACKAGE_ROOT / ".local05") as staging:
+            ready = Path(staging) / "ready"
+            manifest = _unpack(db, ready, business, version, expected)
+            require(manifest["id"] == target.parent.name, "缓存业务目录不符")
+            # Persist the checked intent before the filesystem publication. If the
+            # process exits during rename, an operator can still identify the attempt.
+            _history(db, "restore_checked", business, version, expected, item["default"])
+            db.commit()
+            db.execute("BEGIN IMMEDIATE")
+            current, item = _recovery_target(db, business, version, expected)
+            require(current == target, "核验期间登记已变")
+            if target.exists():
+                _verified(business, version, {business: item})
+                return
+            target.parent.mkdir(exist_ok=True)
+            _independent(target.parent, directory=True)
+            _independent(target, directory=True, optional=True)
+            require(not target.exists(), "恢复目标已有内容，禁止覆盖")
+            ready.rename(target)
+            _verified(business, version, {business: item})
+            _history(db, "restored", business, version, expected, item["default"])
+
+
 def install(source: Path, expected: str) -> dict:
     """Publish one checked, independent copy. Never auto-promote the installed release."""
     source = Path(source).absolute()
@@ -319,6 +444,7 @@ def install(source: Path, expected: str) -> dict:
             if version in item["approved"]:
                 require(item["approved"][version] == expected, "同一版本清单冲突")
                 _verified(business, version, entries)
+                _cache(db, target, expected)
                 _published(expected)
                 return dict(
                     status="unchanged",
@@ -342,6 +468,7 @@ def install(source: Path, expected: str) -> dict:
             "历史版本清单冲突",
         )
         _publish(source, files, target, expected)
+        _cache(db, target, expected)
         db.execute("INSERT INTO releases VALUES(?,?,?)", (business, version, expected))
         _history(db, "install", business, version, expected, default)
         db.commit()
@@ -405,8 +532,19 @@ def _external(db, business, version, expected):
 
 def retain(business: str, version: str, expected: str) -> None:
     """Pin a referenced release permanently before handing its implementation to a task."""
+    _check(HASH, expected, "预期清单摘要")
+    with _database() as db:
+        if (
+            db is not None
+            and _retained(db, business, version, expected)
+            and _cache_table(db)
+            and db.execute("SELECT 1 FROM release_cache WHERE hash=?", (expected,)).fetchone()
+        ):
+            _external(db, business, version, expected)
+            return
     with _database(write=True) as db:
-        item, _, retained = _external(db, business, version, expected)
+        item, directory, retained = _external(db, business, version, expected)
+        _cache(db, directory, expected)
         if not retained:
             _history(db, "retained", business, version, expected, item["default"])
 
@@ -459,6 +597,8 @@ def remove(business: str, version: str, expected: str) -> dict:
             require(not retained, "已被工作单引用，永久保留，只可停用")
             _published(expected)
             db.execute("DELETE FROM releases WHERE business=? AND version=?", (business, version))
+            if _cache_table(db):
+                db.execute("DELETE FROM release_cache WHERE hash=?", (expected,))
             _history(db, "removed", business, version, expected, item["default"])
             directory.rename(staging)
             try:

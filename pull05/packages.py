@@ -1,5 +1,6 @@
 """Resolve operator-reviewed data and installed implementations. Never import job input."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
@@ -18,6 +19,7 @@ class Catalog:
     default: str
     legacy: str
     approved: dict[str, str]
+    restore_missing: Callable[[str, str], None] | None = None
 
 
 class Unavailable(ValueError):
@@ -45,6 +47,14 @@ def _load(catalog, pin):
         and pin["digest"] == catalog.approved[version],
         "版本未经登记或摘要不符",
     )
+    folder = PACKAGE_ROOT / catalog.name / version
+    if catalog.restore_missing is not None:
+        try:
+            folder.lstat()
+        except FileNotFoundError:
+            # Only the operator's resolver can restore an absent, already pinned
+            # directory. Always run the ordinary checks afterwards.
+            catalog.restore_missing(version, pin["digest"])
     path = _file(PACKAGE_ROOT, Path(catalog.name) / version / "manifest.json")
     manifest = load(path)
     require(
