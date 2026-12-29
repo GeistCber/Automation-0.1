@@ -13,7 +13,8 @@
 | 纠正、旧稿和重领 | [纠正协议](../pull05/correction.py)、[迁移](../pull05/transfer.py) | `test_correction05`、`test_broker05`、`test_transfer05` |
 | 译校包、授权与后继 | [登记](../jobs/edition/releases.py)、[清单](../extensions/book-translation/1.0.0/manifest.json)、[解析](../pull05/packages.py) | `test_job_registry05`、`test_execution_package05`、[独立版本对照](revision05.md#独立对照) |
 | 跨批疑点与镜像 | [复核](../jobs/edition/review.py)、[原路径](../jobs/edition/inplace.py) | `test_issue_review05`、`test_edition_inplace05` |
-| 扩展与版本管理 | [用法](rules05.md)、[目录](../automation/catalog.py)、[执行绑定](../automation/plugins.py)、[迁移](../automation/migration.py) | `test_catalog05`、`test_plugins05`、`test_stock_plugin05`、`test_migration05`、`test_release_boundaries05` |
+| 扩展目录、文件校验与草稿 | [文件规则](../automation/releases/files.py)、[生成草稿](../automation/releases/draft.py)。旧版 `automation.draft.create` 仍可使用 | `test_catalog05`、`test_release_cache05` |
+| 登记、版本保留与执行绑定 | [用法](rules05.md)、[登记与恢复事务](../automation/catalog.py)、[执行绑定](../automation/plugins.py)、[迁移](../automation/migration.py) | `test_plugins05`、`test_stock_plugin05`、`test_migration05`、`test_release_boundaries05` |
 | 事件落库、会话占用、领取与暂停 | [事件收件箱](../pull05/events.py)、[占用记录](../pull05/occupancy.py)、[领取与状态转换](../pull05/broker.py) | `test_events05`、`test_broker05` |
 | 调度和通知 | [调度器](../pull05/scheduler.py) → [派发](../pull05/dispatch.py) → [宿主投递](../pull05/delivery.py)。[消息模板](../pull05/messages.py)只生成文本 | `test_scheduler05`、`test_bridge05`、`test_native_proof05` |
 | 通用流程与动作 | [状态机](../kernel03)、[动作协议](../actions04)、[外部适配器](../adapters) | `test_runtime03`、`test_protocol04`、`test_action_plugins` |

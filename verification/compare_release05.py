@@ -198,6 +198,7 @@ def copy_checkout(new):
         "actions04",
         "adapters",
         "automation",
+        "automation/releases",
         "jobs",
         "jobs/edition",
         "jobs/inventory",

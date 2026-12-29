@@ -11,6 +11,7 @@ from jobs.registry import JOBS, Job
 from kernel03.graph import digest, require
 from pull05 import mcp, packages
 from . import catalog
+from .releases.files import check_path
 
 
 _lock = RLock()
@@ -31,7 +32,7 @@ def _job(business, version, expected, folder, manifest):
         relative = entry.relative_to(folder).as_posix()
         key = f"extensions/{manifest['id']}/{version}/{relative}"
         require(key in manifest["code"] and entry.suffix == ".py", "未登记的扩展模块")
-        catalog._independent(entry)
+        check_path(entry)
         data = entry.read_bytes().replace(b"\r\n", b"\n")
         require(sha256(data).hexdigest() == manifest["code"][key], "扩展入口发生变化")
         module = ModuleType("automation_release_" + expected + "." + entry.stem)

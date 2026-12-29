@@ -156,7 +156,7 @@ def main(argv):
     if action == "show":
         return _show(business, version)
     if action == "draft":
-        from .draft import create
+        from .releases.draft import create
 
         create(business, args.from_version, version, args.dest, args.prompt_file)
         return _inspect(args.dest)

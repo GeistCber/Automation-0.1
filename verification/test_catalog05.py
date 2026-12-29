@@ -50,6 +50,39 @@ def _interrupt():
             catalog.remove("count", "1.0.0", pin)
 
 
+class FileValidationTests(TestCase):
+    def test_release_checks_work_without_catalog_or_plugin_loader(self):
+        code = """
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+for module in ("automation.catalog", "automation.plugins", "automation.rules"):
+    sys.modules[module] = None
+from automation.releases.files import checked_files
+from kernel03.graph import load
+folder = Path(sys.argv[1]) / "verification/release_samples/stock-check/1.0.0"
+names = checked_files(folder, load(folder / "manifest.json"))
+assert names == {"manifest.json", "plugin.py", "flow.json"}
+"""
+        with TemporaryDirectory() as tmp:
+            subprocess.run(
+                [sys.executable, "-B", "-I", "-S", "-c", code, packages.CODE_ROOT],
+                cwd=tmp,
+                check=True,
+                timeout=20,
+            )
+
+    def test_existing_imports_use_the_same_implementation(self):
+        from automation import draft
+        from automation.releases import files
+        from automation.releases.draft import create
+
+        self.assertIs(draft.create, create)
+        self.assertIs(catalog._assets, files.declared_assets)
+        self.assertIs(catalog._independent, files.check_path)
+        self.assertIs(catalog._checked_files, files.checked_files)
+
+
 class CatalogTests(TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
