@@ -18,6 +18,10 @@
 
 **中途纠正后**，用原领取令牌重新 `confirm`。提交时把返回的 `submit_token` 放进 `submit.token`，把本次 `work` 里的 `attempt` 原样带回答复。未纠正的工作单沿用原用法。详见[纠正、版本与恢复](docs/revision05.md)。
 
+**跨批复核**　运行 `python -m automation report --home <副本> --event <事件>`，在 `edition_review` 分开查看第 12 行历史疑点、上批遗留、本批新报及已解决条目。正文与编号证据存在疑点时由复核人判断。参见[复核与消疑](docs/revision05.md#跨批复核)和[原路径演练](docs/inplace05.md)。
+
+**扩展和规则**　运行 `python -m automation rules list` 只读查看本机登记。修改一单、调整后续默认规则、指定待投递单换版分别使用不同命令。参见[规则发布、回退与任务绑定](docs/rules05.md)。默认演示不加载外部扩展。安装仅在临时测试副本验证，仓库中没有启用样例。
+
 当前操作与验收记录见 [docs](docs)，早期译校配置和只读快照见 [config/translation](config/translation)。这些配置和本机实例的数据库分别保存。
 
 0.5 保留 0.4 的主动执行路径。新增的领取路径在 [pull05](pull05) 中，原生对话自行领取、核对记忆和提交。旧实验由操作者核对原窗证据，新队列增加了原始会话记录与提交摘要的关联校验。

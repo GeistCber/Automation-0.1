@@ -63,6 +63,9 @@ python -B -X utf8 automation05.py bridge trace --home $work --event $first
 ```powershell
 $review = python -B -X utf8 automation05.py report --home $work --event $current | ConvertFrom-Json
 $review.answer.rows
+$review.edition_review.issues
+$review.edition_review.rows
+$review.edition_review.warnings
 python -B -X utf8 verification/compare_d05405.py --reference $reference --home $work --event $current
 ```
 

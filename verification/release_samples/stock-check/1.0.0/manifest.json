@@ -1,0 +1,13 @@
+{
+  "id": "stock-check",
+  "business": "stock-check",
+  "version": "1.0.0",
+  "interface": "pull05/1",
+  "prompt": "按货号核算账实差异。依照 items 原顺序提交每个 sku，delta 等于 counted 减 book，保留零与负数。",
+  "code": {
+    "extensions/stock-check/1.0.0/plugin.py": "47c20799e9612053be91fbf92ea6311f0365b73402feb30e69637503da28c7cc",
+    "extensions/stock-check/1.0.0/flow.json": "a9bde985d96053ba7e510a04fdcce112d12bc34ead9e454a620a5dd001243f85"
+  },
+  "skills": {},
+  "flow": "flow.json"
+}

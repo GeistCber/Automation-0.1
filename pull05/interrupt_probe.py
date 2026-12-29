@@ -204,9 +204,9 @@ def dispatch(root, data, received, mark):
             generation=generation,
             transcript_form=transcript_form,
         )
-        from pull05.broker import Broker
+        from automation.stop_binding import stop_broker
 
-        with closing(Broker(file.parent, event)) as b:
+        with stop_broker(file.parent, event) as b:
             mark("committing")
             changed = b.native_stop(
                 thread,

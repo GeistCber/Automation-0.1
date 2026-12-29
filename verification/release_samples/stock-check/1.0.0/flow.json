@@ -1,0 +1,20 @@
+{
+  "id": "stock-check",
+  "version": 1,
+  "start": "prepare",
+  "states": {
+    "prepare": {"label":"读取独立库存快照","action":"stock.prepare"},
+    "model": {"label":"按货号核算账实差异","action":"stock.count"},
+    "verify": {"label":"复算并核查批次与顺序","action":"stock.verify"},
+    "human": {"label":"人工复核差异表","action":"human.review"},
+    "accepted": {"label":"接受差异表","final":true},
+    "rejected": {"label":"退回复点","final":true}
+  },
+  "edges": [
+    {"id":"prepare","from":"prepare","on":"prepared","to":"model"},
+    {"id":"count","from":"model","on":"counted","to":"verify"},
+    {"id":"verify","from":"verify","on":"verified","to":"human"},
+    {"id":"approve","from":"human","on":"decided","if":{"decision":"approve"},"to":"accepted"},
+    {"id":"reject","from":"human","on":"decided","if":{"decision":"reject"},"to":"rejected"}
+  ]
+}

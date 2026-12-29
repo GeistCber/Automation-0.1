@@ -23,6 +23,23 @@ HOST_SCRIPT = Path(__file__).resolve().parents[1] / "automation05.py"
 def main(argv: list[str] | None = None):
     """Dispatch one command. With no arguments only an offline demo is run."""
     args = sys.argv[1:] if argv is None else argv
+    if args[:1] == ["rules"]:
+        from .rules import main as rules
+
+        return rules(args[1:])
+    if not args or args[:1] in (["demo"], ["exercise"]):
+        return _dispatch(args)
+    from .plugins import registered
+
+    with registered():
+        return _dispatch(args)
+
+
+def _dispatch(args):
+    if args[:1] == ["inplace"]:
+        from jobs.edition.inplace import main as inplace
+
+        return inplace(args[1:])
     if args and args[0] in COMMAND_GROUPS:
         return import_module(f"pull05.{args[0]}").main(args[1:])
     if args[:1] == ["exercise"]:

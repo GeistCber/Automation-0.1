@@ -151,6 +151,16 @@ def inspect_or_control(home: Path, event: str, args: Namespace) -> dict:
             return _verify(home, broker, args)
         if args.op == "decide":
             return broker.decide(args.token, args.choice)
+        reviewer = None
+        if args.op in ("report", "resolve-issue"):
+            from jobs.reports import REPORTS
+
+            if broker.seed.get("package05"):
+                broker.ensure_package()
+            reviewer = getattr(broker.adapter, "reviewer", REPORTS.get(broker.business))
+            if args.op == "resolve-issue":
+                require(reviewer, "当前业务未登记疑点复核")
+                return reviewer.resolve(broker, args.token, args.issue, args.text)
         out = broker.status()
         if args.op in ("report", "audit"):
             m = broker.meta()
@@ -165,6 +175,8 @@ def inspect_or_control(home: Path, event: str, args: Namespace) -> dict:
             )
             if m.get("answer"):
                 out["answer"] = m["answer"]
+            if reviewer:
+                out.update(reviewer.supplement(broker, m))
             if m["phase"] == "review" and args.op == "report":
                 out["review_token"] = broker.rt.state()["entry"]
         return out

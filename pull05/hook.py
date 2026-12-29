@@ -144,11 +144,10 @@ def ag_turn(path, offset, event):
 def process(home, host, thread, event, generation, data, received):
     if not scoped(data, host, thread):
         return
-    from contextlib import closing
-    from pull05.broker import Broker
+    from automation.stop_binding import stop_broker
     from pull05.codex_stop import interrupt
 
-    with closing(Broker(home, event)) as b:
+    with stop_broker(home, event) as b:
         m = b.meta()
         if (m["host"], m["thread"], m["generation"]) != (host, thread, generation):
             return

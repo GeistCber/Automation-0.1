@@ -1,0 +1,20 @@
+{
+  "id": "edition-paragraphs",
+  "version": 1,
+  "start": "prepare",
+  "states": {
+    "prepare": {"label":"核对断点、术语与本批底本","action":"edition.prepare"},
+    "model": {"label":"按底本逐段译校并列出疑点","action":"edition.translate"},
+    "verify": {"label":"检查段序、引文、标记和疑点字段","action":"edition.verify"},
+    "human": {"label":"人工核对实际译文、译义和校记","action":"human.review"},
+    "accepted": {"label":"接受这份副本候选","final":true},
+    "rejected": {"label":"退回这份副本候选","final":true}
+  },
+  "edges": [
+    {"id":"prepare-source","from":"prepare","on":"prepared","to":"model"},
+    {"id":"receive-translation","from":"model","on":"translated","to":"verify"},
+    {"id":"check-structure","from":"verify","on":"verified","to":"human"},
+    {"id":"approve","from":"human","on":"decided","if":{"decision":"approve"},"to":"accepted"},
+    {"id":"reject","from":"human","on":"decided","if":{"decision":"reject"},"to":"rejected"}
+  ]
+}

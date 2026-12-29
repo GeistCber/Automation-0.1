@@ -26,6 +26,13 @@ def _body(data):
     return json.dumps(data, sort_keys=True, ensure_ascii=False, allow_nan=False)
 
 
+def _public_payload(payload):
+    # The relay owns the top-level work envelope and execution pin. Nested business
+    # fields are opaque to the scheduler and must retain their original meaning.
+    if isinstance(payload, dict) and (payload.get("kind") == "pull" or "package05" in payload):
+        raise ValueError("kind=pull 和 package05 是保留字段，须通过 relay 绑定工作单")
+
+
 class Scheduler:
     """One isolated schedule. A delivery receipt does not release a business slot."""
 
@@ -193,8 +200,12 @@ class Scheduler:
     def finish(
         self, event, attempt, outcome, evidence, *, next_target=None, payload=None, due=None
     ):
-        if self.get(event)["payload"].get("kind") == "pull":
+        original = self.get(event)["payload"]
+        if original.get("kind") == "pull":
             raise ValueError("业务工作单只能通过 relay finish 核验批准回执或退回决定")
+        _public_payload(payload)
+        if payload is None and (next_target or outcome in ("wait", "rework")):
+            _public_payload(original)
         return self._finish(
             event, attempt, outcome, evidence, next_target=next_target, payload=payload, due=due
         )
@@ -385,6 +396,8 @@ def main(argv=None):
         return demo()
     if not args.home:
         raise ValueError("需要独立调度目录 --home")
+    if args.op == "enqueue":
+        _public_payload(args.payload)
     if args.op == "run":
         return run_once(args.home, limit=args.limit)
     if args.op == "serve":

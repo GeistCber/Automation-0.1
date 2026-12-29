@@ -20,7 +20,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default="demo",
         choices=(
             "demo agent mcp prime emit hook-spec wake watch wait list status report "
-            "pause resume correct verify decide audit"
+            "pause resume correct verify decide resolve-issue audit"
         ).split(),
     )
     parser.add_argument("--home", type=Path)
@@ -39,6 +39,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--then-thread")
     parser.add_argument("--choice", choices=["approve", "reject"])
     parser.add_argument("--token")
+    parser.add_argument("--issue", help="人工复核报告中的完整疑点标识，仅用于 resolve-issue")
     parser.add_argument(
         "--trigger", choices=["external", "manual", "result", "timer"], default="external"
     )
@@ -58,6 +59,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--desktop-outbox", action="store_true", help="只返回原生定向消息，由当前个人区主对话投递"
     )
     args = parser.parse_args(argv)
+    if args.op == "resolve-issue":
+        require(args.issue and args.text.strip() and args.token, "需要疑点标识、处理依据和复核令牌")
+    else:
+        require(args.issue is None, "仅 resolve-issue 接受疑点标识")
     require(not args.plan or args.op == "emit", "仅可在 emit 创建时选择定义，旧单使用冻结的定义")
     if args.local_outbox:
         require(
