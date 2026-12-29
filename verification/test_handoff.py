@@ -1,4 +1,6 @@
-"""No network, credentials, or user database. Exercise the transfer controls separately from model quality."""
+"""No network, credentials, or user database. \
+Exercise the transfer controls separately from model quality."""
+
 import json
 import tempfile
 import unittest
@@ -26,10 +28,15 @@ class SecondHost(Local):
     def read_memory(self, view):
         self.view = view
         last = view["receipts"][-1]
-        return dict(instance=view["instance"], revision=view["revision"],
-                    previous_executor=view["previous_executor"], last_batch=last["batch_id"],
-                    last_effect=last["effect_id"], stop_reason=view["last_stop"]["reason"],
-                    next_batch=view["batches"][len(view["receipts"])]["id"])
+        return dict(
+            instance=view["instance"],
+            revision=view["revision"],
+            previous_executor=view["previous_executor"],
+            last_batch=last["batch_id"],
+            last_effect=last["effect_id"],
+            stop_reason=view["last_stop"]["reason"],
+            next_batch=view["batches"][len(view["receipts"])]["id"],
+        )
 
 
 class HandoffTests(unittest.TestCase):
@@ -66,7 +73,9 @@ class HandoffTests(unittest.TestCase):
         receipts, events = verify_memory(self.mem, state)
         self.assertEqual(receipts[:1], rec)
         self.assertEqual(plan, state["plan"])
-        self.assertEqual((receipts[-1]["answer"], receipts[-1]["binding"]["adapter"]), (13, SecondHost.name))
+        self.assertEqual(
+            (receipts[-1]["answer"], receipts[-1]["binding"]["adapter"]), (13, SecondHost.name)
+        )
         self.assertEqual((state["mode"], current(state)["id"]), ("paused", "C"))
         self.assertEqual(engine(self.mem).wake(self.job, Local), "wait_for_user")
         self.assertEqual(sum(e["kind"] == "handoff_confirmed" for e in events), 1)
@@ -82,9 +91,11 @@ class HandoffTests(unittest.TestCase):
 
     def test_control_change_during_read(self):
         host = SecondHost()
+
         def update(view):
             control(self.mem, "stop")
             return SecondHost.read_memory(host, view)
+
         with patch.object(host, "read_memory", side_effect=update):
             with self.assertRaisesRegex(ValueError, "记忆已改变"):
                 handoff(engine(self.mem), self.job, host, True)
@@ -95,11 +106,13 @@ class HandoffTests(unittest.TestCase):
     def test_acp_resource_and_quota_failure(self):
         host = Antigravity(__file__)
         host.thread_id = "local-fake-session"
+
         def reject(method, payload):
             self.assertEqual(method, "session/prompt")
             view = json.loads(payload["prompt"][1]["resource"]["text"])
             self.assertEqual(view, checkpoint(self.mem)[0])
             return parse_answer("429 RESOURCE_EXHAUSTED Individual quota reached.")
+
         with patch.object(host, "call", side_effect=reject):
             with self.assertRaises(AcpError) as error:
                 handoff(engine(self.mem), self.job, host, True)
@@ -108,7 +121,9 @@ class HandoffTests(unittest.TestCase):
 
     def test_acp_session_changed(self):
         host = SecondHost()
-        with patch.object(host, "bind", side_effect=[host.bind(), {"thread": "other", "adapter": host.name}]):
+        with patch.object(
+            host, "bind", side_effect=[host.bind(), {"thread": "other", "adapter": host.name}]
+        ):
             with self.assertRaisesRegex(ValueError, "会话"):
                 handoff(engine(self.mem), self.job, host, True)
         self.assertEqual(self.mem.state()["done"], 1)

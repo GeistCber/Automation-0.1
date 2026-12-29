@@ -1,0 +1,242 @@
+"""Link the persistent scheduler to an explicitly bound local pull mailbox."""
+
+import argparse
+import json
+from contextlib import closing
+from pathlib import Path
+
+from kernel03.graph import digest, require
+from pull05.broker import Broker, create, dbpath
+from pull05.events import Inbox
+from pull05.plan import active, check_binding, options, preflight, routes
+from pull05.scheduler import Scheduler
+
+
+def schedule(home, key, name, host, thread, trigger, *, due=None, instruction=""):
+    require(type(instruction) is str and len(instruction) <= 180, "要求过长")
+    d = active(home, name)
+    require(trigger in d["events"] and host in d["allowed_hosts"], "定义未授权事件或执行者")
+    check_binding(home, host, thread)
+    payload = {
+        "kind": "pull",
+        "name": name,
+        "plan": digest(d),
+        "host": host,
+        "thread": thread,
+        "instruction": instruction,
+    }
+    if "sequence" in d:
+        require(
+            host == d["sequence"][0]["host"] and thread == routes(home, d)[0],
+            "禁止跳过前序或换绑队列",
+        )
+        payload.update(routes=routes(home, d), stage=0)
+    with Scheduler(home) as q:
+        return q.enqueue(key, trigger, target=thread, scope=name, payload=payload, due=due)
+
+
+def _predecessor(home, q, row, d):
+    if "sequence" not in d:
+        require(row["parent"] is None, "无后继授权")
+        return None
+    p = row["payload"]
+    idx = int(row["parent"] is not None)
+    require(
+        p.get("stage") == idx
+        and p.get("routes") == routes(home, d)
+        and p["host"] == d["sequence"][idx]["host"]
+        and p["thread"] == p["routes"][idx],
+        "批次或路由变化",
+    )
+    if idx == 0:
+        require(row["trigger"] != "result", "首批不得伪造前序结果")
+        return None
+    from pull05.ownership import result
+
+    prior = q.get(row["parent"])
+    require(
+        row["trigger"] == "result"
+        and prior["child"] == row["event"]
+        and prior["parent"] is None
+        and prior["payload"]["plan"] == p["plan"]
+        and prior["payload"]["routes"] == p["routes"]
+        and prior["decision"]["outcome"] == "accepted",
+        "没有同一流程的批准记录",
+    )
+    with closing(Broker(home, row["parent"])) as b:
+        b.audit()
+        m = b.meta()
+        stored = result(b)
+        require(
+            m["host"] == d["sequence"][0]["host"]
+            and m["thread"] == p["routes"][0]
+            and not b.blocked()
+            and m["phase"] == "closed"
+            and stored["receipt"] == p["receipt"] == prior["decision"]["evidence"]
+            and b.rt.state()["facts"]["decision"] == "approve",
+            "前序回执不匹配",
+        )
+        prior_content = b.adapter.handoff_result(stored["answer"])
+        return {
+            **prior_content,
+            "event": m["event"],
+            "host": m["host"],
+            "candidate": m["candidate"],
+            "receipt": stored["receipt"],
+        }
+
+
+def _receipt(home, row):
+    """A committed mailbox write can be acknowledged after the sender crashes."""
+    event = row["event"]
+    if not dbpath(home, event).is_file():
+        return False
+    with closing(Broker(home, event)) as b:
+        m = b.meta()
+        p = row["payload"]
+        require(
+            m.get("schedule_attempt") == row["attempt"]
+            and digest(b.seed["definition05"]) == p["plan"]
+            and (m["host"], m["thread"], m["generation"]) == (p["host"], p["thread"], 1),
+            "投递回执与当前尝试不符，需人工对账",
+        )
+        expected = {"generation": 1, "event": event, "attempt": row["attempt"], "status": "mailbox"}
+        matches = [
+            json.loads(log[0])
+            for log in b.sql.execute("SELECT detail FROM delivery WHERE kind='notification'")
+        ]
+        if m["notify"] == "pending" and not matches:
+            return False
+        require(m["notify"] == "mailbox" and matches == [expected], "投递回执不唯一，需人工对账")
+        return True
+
+
+def deliver(home, event, remaining):
+    """Hand off exactly the queued event; operator supplies fresh available quota."""
+    from pull05.dispatch import issue
+
+    with Scheduler(home) as q:
+        row = q.get(event)
+        p = row["payload"]
+        require(
+            p.get("kind") == "pull"
+            and row["state"] == "uncertain"
+            and not row["hold"]
+            and row["target"] == p["thread"]
+            and row["scope"] == p["name"]
+            and any(
+                x["event"] == event and x["attempt"] == row["attempt"]
+                for x in q.mail(row["target"])
+            ),
+            "没有可投递的本机待办",
+        )
+        if _receipt(home, row):
+            q.reconcile(event, row["attempt"], "delivered", "local mailbox " + event)
+            return {"event": event, "delivery": {"status": "reconciled"}}
+        d = active(home, p["name"])
+        require(digest(d) == p["plan"], "排队后定义已变化，需人工核对，不能套用新权限")
+        preflight(d, p["host"], row["trigger"], remaining)
+        check_binding(home, p["host"], p["thread"])
+        parent = _predecessor(home, q, row, d)
+        with Inbox(home / "inbox05.sqlite3") as box, box.atomic():
+            box.put("scheduled/" + event, row["trigger"], p, event=event, due=row["original_due"])
+            create(
+                home,
+                p["host"],
+                p["thread"],
+                instruction=p["instruction"],
+                event=event,
+                predecessor=parent,
+                schedule_attempt=row["attempt"],
+                **options(d),
+            )
+        require(not q.get(event)["hold"], "调度已暂停")
+        result = issue(
+            home, event, remaining=remaining, local_outbox=True, schedule_attempt=row["attempt"]
+        )
+        if isinstance(result["delivery"], dict) and result["delivery"]["status"] == "mailbox":
+            q.reconcile(event, row["attempt"], "delivered", "local mailbox " + event)
+        return result
+
+
+def finish(home, event, next_target=None):
+    """Record the exact, approved copy receipt as input to the next action."""
+    from pull05.ownership import result
+
+    with closing(Broker(home, event)) as b, Scheduler(home) as q:
+        row = q.get(event)
+        m = b.meta()
+        require(
+            row["payload"].get("kind") == "pull"
+            and row["payload"]["plan"] == digest(b.seed.get("definition05"))
+            and m.get("schedule_attempt") == row["attempt"],
+            "前序定义或尝试不匹配",
+        )
+        b.audit()
+        require(not b.blocked(), "任务已冻结")
+        if m["phase"] == "closed" and b.rt.state()["facts"].get("decision") == "reject":
+            require(not next_target, "退回后须先核对，不得自动发布或追加后继")
+            return q._finish(event, row["attempt"], "stop", "rejected " + m["candidate"])
+        receipt = result(b)["receipt"]
+        d = b.seed["definition05"]
+        if d.get("sequence"):
+            require(next_target is None, "连续任务的后继只能按定义生成")
+            if row["parent"]:
+                return q._finish(event, row["attempt"], "accepted", receipt)
+            p = row["payload"]
+            require(
+                p["routes"] == routes(home, d) and digest(active(home, d["name"])) == digest(d),
+                "后继路由或定义变化，暂停对账",
+            )
+            payload = {
+                **p,
+                "stage": 1,
+                "host": d["sequence"][1]["host"],
+                "thread": p["routes"][1],
+                "instruction": "",
+                "receipt": receipt,
+            }
+            return q._finish(
+                event,
+                row["attempt"],
+                "accepted",
+                receipt,
+                next_target=payload["thread"],
+                payload=payload,
+            )
+        if next_target:
+            require(
+                next_target == "copy-audit" or next_target.startswith("local/"),
+                "后继回执只能交给本地消费者",
+            )
+            require("result" in b.seed["definition05"]["events"], "未授权前序结果触发")
+        return q._finish(
+            event,
+            row["attempt"],
+            "accepted",
+            receipt,
+            next_target=next_target,
+            payload={"kind": "receipt", "receipt": receipt} if next_target else None,
+        )
+
+
+def main(argv):
+    p = argparse.ArgumentParser(description="独立调度到工作单的受限本机交接")
+    p.add_argument("op", choices=("schedule", "deliver", "finish"))
+    p.add_argument("--home", type=Path, required=True)
+    for key in ("key", "plan", "host", "thread", "event", "next-target"):
+        p.add_argument("--" + key)
+    p.add_argument("--trigger", choices=("external", "manual", "timer"), default="external")
+    p.add_argument("--due", type=float)
+    p.add_argument("--remaining", type=float)
+    p.add_argument("--text", default="")
+    a = p.parse_args(argv)
+    if a.op == "schedule":
+        return {
+            "event": schedule(
+                a.home, a.key, a.plan, a.host, a.thread, a.trigger, due=a.due, instruction=a.text
+            )
+        }
+    if a.op == "deliver":
+        return deliver(a.home, a.event, a.remaining)
+    return {"next": finish(a.home, a.event, a.next_target)}

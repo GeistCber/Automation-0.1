@@ -1,0 +1,7 @@
+{
+  "name": "count-worker", "version": 1, "business": "inventory",
+  "scope": ["A01", "B02"], "terms": ["差异数等于实盘数减账面数。"],
+  "limits": {"max_rows": 2, "max_request_bytes": 8192, "max_response_bytes": 2048, "max_claims": 2},
+  "allowed_hosts": ["local-count"], "local_modes": ["pull", "invoke"],
+  "events": ["external", "manual", "result", "timer"], "reserve_percent": 0, "flow": null
+}

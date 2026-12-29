@@ -1,0 +1,14 @@
+{
+  "name": "resp4-edition", "version": 1, "business": "edition",
+  "scope": [84, 85], "native": true,
+  "sequence": [
+    {"host":"codex","scope":[84,85]},
+    {"host":"antigravity","scope":[86,87]}
+  ],
+  "terms": ["优先使用本册所附术语，异译在校记写明原词、译法和理由。", "保留页标、斜体与编号疑读，底本和旁证分列。"],
+  "limits": {"max_rows":2,"max_request_bytes":24576,"max_response_bytes":8192,"max_claims":3},
+  "allowed_hosts": ["codex", "antigravity"],
+  "events": ["external", "manual", "timer", "result"],
+  "reserve_percent": 0,
+  "flow": null
+}

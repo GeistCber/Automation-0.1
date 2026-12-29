@@ -1,4 +1,5 @@
 """Lifecycle extensions under isolated memory. No network or task registration."""
+
 import tempfile
 import unittest
 from contextlib import closing
@@ -50,10 +51,17 @@ class Extensions(unittest.TestCase):
             self.assertNotIn("extension", saved[1])
 
     def test_outside_scope_blocks_before_adapter_or_claim(self):
-        with closing(Memory(self.path)) as m, patch.object(Local, "__enter__", side_effect=AssertionError):
+        with (
+            closing(Memory(self.path)) as m,
+            patch.object(Local, "__enter__", side_effect=AssertionError),
+        ):
             doc = sample("限定范围")
             initial = m.state()
-            self.assertTrue(rules.explain(initial, doc, Local.name)["remaining_at_current_state"][0]["blocked_by"])
+            self.assertTrue(
+                rules.explain(initial, doc, Local.name)["remaining_at_current_state"][0][
+                    "blocked_by"
+                ]
+            )
             self.assertEqual(initial, m.state())
             rules.configure(m, "apply", doc)
             control(m, "enable")
@@ -105,10 +113,22 @@ class Extensions(unittest.TestCase):
 
     def test_conditional_review_and_scope(self):
         doc = sample("限定范围")
-        state = {"plan": dict(self.job.plan(), track="deep_review"), "done": 2, "instance_id": "tmp"}
+        state = {
+            "plan": dict(self.job.plan(), track="deep_review"),
+            "done": 2,
+            "instance_id": "tmp",
+        }
+
         def decide(at, lines, verdict="大意相符"):
-            return rules.evaluate(doc, at, state, {"id": "resp-4/D054/L11-12", "lines": lines}, "antigravity-acp",
-                                  {"rows": [{"verdict": "大意相符"}, {"verdict": verdict}]})
+            return rules.evaluate(
+                doc,
+                at,
+                state,
+                {"id": "resp-4/D054/L11-12", "lines": lines},
+                "antigravity-acp",
+                {"rows": [{"verdict": "大意相符"}, {"verdict": verdict}]},
+            )
+
         self.assertFalse(decide("before_claim", [11, 12]))
         self.assertTrue(decide("before_claim", [10, 11]))
         self.assertFalse(decide("before_commit", [11, 12]))
@@ -117,7 +137,10 @@ class Extensions(unittest.TestCase):
 
     def test_ready_after_review_cannot_override_manual_stop(self):
         doc = sample("复核")
-        doc["rules"] = [doc["rules"][0], {"id": "继续", "at": "after_close", "when": {}, "do": "ready"}]
+        doc["rules"] = [
+            doc["rules"][0],
+            {"id": "继续", "at": "after_close", "when": {}, "do": "ready"},
+        ]
         for stop in (False, True):
             with closing(Memory(self.path.with_name(f"{stop}.db"), create=True)) as m:
                 m.initialize(self.job.plan(), None)
@@ -143,16 +166,28 @@ class Extensions(unittest.TestCase):
             select("../trial")
 
     def test_switch_wakeup_and_reserve(self):
-        for idx, (name, reserve, expected, turns) in enumerate([
-                ("windows_trial", 0, "wait_exit", 0), ("quota_only", 80, "wait_quota", 0),
-                ("quota_only", 10, "completed", 1)]):
+        for idx, (name, reserve, expected, turns) in enumerate(
+            [
+                ("windows_trial", 0, "wait_exit", 0),
+                ("quota_only", 80, "wait_quota", 0),
+                ("quota_only", 10, "completed", 1),
+            ]
+        ):
             job = SimulatedWork()
             job.c = {"options": {"reserve_percent": reserve, "retry_minutes": 5}}
+
             def desktop():
                 self.assertEqual(name, "windows_trial")
                 return {"absent": False}
+
             for _ in range(2 if turns else 1):
-                result = run_once(self.path.with_name(str(idx) + ".db"), "test", lambda: job,
-                                  lambda _: usage("80%"), desktop, controller=select(name))
+                result = run_once(
+                    self.path.with_name(str(idx) + ".db"),
+                    "test",
+                    lambda: job,
+                    lambda _: usage("80%"),
+                    desktop,
+                    controller=select(name),
+                )
                 self.assertEqual(result["decision"], expected)
             self.assertEqual(job.issued, turns)

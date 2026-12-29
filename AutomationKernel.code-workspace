@@ -1,5 +1,17 @@
 {
   "folders": [{"path": "."}],
+  "extensions": {
+    "recommendations": ["ms-python.python", "ms-python.debugpy", "charliermarsh.ruff"]
+  },
+  "settings": {
+    "[python]": {
+      "editor.defaultFormatter": "charliermarsh.ruff",
+      "editor.formatOnSave": true,
+      "editor.rulers": [100]
+    },
+    "python.testing.unittestEnabled": true,
+    "python.testing.unittestArgs": ["-s", "verification", "-p", "test_*.py"]
+  },
   "launch": {
     "version": "0.2.0",
     "configurations": [
@@ -8,6 +20,16 @@
         "type": "debugpy",
         "request": "launch",
         "program": "${workspaceFolder}/automation05.py",
+        "cwd": "${workspaceFolder}",
+        "console": "integratedTerminal",
+        "env": {"PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1"}
+      },
+      {
+        "name": "Automation 0.5 · 盘点副本全流程",
+        "type": "debugpy",
+        "request": "launch",
+        "program": "${workspaceFolder}/automation05.py",
+        "args": ["exercise"],
         "cwd": "${workspaceFolder}",
         "console": "integratedTerminal",
         "env": {"PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1"}
@@ -57,6 +79,22 @@
   "tasks": {
     "version": "2.0.0",
     "tasks": [
+      {
+        "label": "Automation · 格式检查",
+        "type": "process",
+        "command": "uvx",
+        "args": ["ruff@0.14.10", "format", "--check", "."],
+        "options": {"cwd": "${workspaceFolder}"},
+        "problemMatcher": []
+      },
+      {
+        "label": "Automation · 静态检查",
+        "type": "process",
+        "command": "uvx",
+        "args": ["ruff@0.14.10", "check", "."],
+        "options": {"cwd": "${workspaceFolder}"},
+        "problemMatcher": []
+      },
       {
         "label": "Automation · 离线验证",
         "type": "process",

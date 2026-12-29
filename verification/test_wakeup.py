@@ -1,4 +1,5 @@
 """Quota and Windows wake policy. No OS tasks or network calls made by these tests."""
+
 import json
 import sqlite3
 import tempfile
@@ -12,9 +13,11 @@ from kernel.wakeup import run_once, status
 
 
 def usage(weekly="0%", short="disabled", reset="2026-12-31T08:26:34Z"):
-    lines = [f"Gemini Models\tWeekly Limit Remaining\t{weekly}\t{reset}",
-             f"Gemini Models\tFive Hour Limit Remaining\t{short}\t",
-             "Claude and GPT models\tWeekly Limit Remaining\t100%\t"]
+    lines = [
+        f"Gemini Models\tWeekly Limit Remaining\t{weekly}\t{reset}",
+        f"Gemini Models\tFive Hour Limit Remaining\t{short}\t",
+        "Claude and GPT models\tWeekly Limit Remaining\t100%\t",
+    ]
     return parse_usage(json.dumps({"status": "SUCCESS", "response": "\r\n".join(lines)}))
 
 
@@ -58,8 +61,14 @@ class WakeTests(unittest.TestCase):
         return self.reading
 
     def wake(self, census=None):
-        return run_once(self.db, "test", lambda: self.job, self.quota,
-                        census or (lambda: {"absent": self.closed}), lambda: self.clock)
+        return run_once(
+            self.db,
+            "test",
+            lambda: self.job,
+            self.quota,
+            census or (lambda: {"absent": self.closed}),
+            lambda: self.clock,
+        )
 
     def test_strict_quota_windows(self):
         self.assertEqual(usage()["remaining"], 0)
@@ -69,7 +78,9 @@ class WakeTests(unittest.TestCase):
             with self.assertRaises(QuotaUnknown):
                 usage(invalid)
         with self.assertRaises(QuotaUnknown):
-            parse_usage('{"status":"SUCCESS","response":"Gemini Models\\tWeekly Limit Remaining\\t10%"}')
+            parse_usage(
+                '{"status":"SUCCESS","response":"Gemini Models\\tWeekly Limit Remaining\\t10%"}'
+            )
 
     def test_scheduled_sleep_exit_then_reset(self):
         self.assertEqual(self.wake()["decision"], "wait_quota")
@@ -113,8 +124,10 @@ class WakeTests(unittest.TestCase):
     def test_rate_limited_response_and_lost_outcome(self):
         self.reading = usage("25%")
         self.closed = True
+
         def refuse(_):
             raise AcpError("not logged", "quota")
+
         self.job.dispatch = refuse
         self.assertEqual(self.wake()["decision"], "retry_read_only")
         self.job.interrupted = True

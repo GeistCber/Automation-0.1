@@ -1,0 +1,9 @@
+{
+  "instance": "warehouse-A",
+  "revision": 1,
+  "batch": "cycle-001",
+  "items": [
+    {"sku": "A01", "book": 12, "counted": 10},
+    {"sku": "B02", "book": 4, "counted": 7}
+  ]
+}

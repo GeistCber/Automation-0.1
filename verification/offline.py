@@ -1,4 +1,5 @@
 """Another job with the same report lifecycle. No account or book files needed."""
+
 import tempfile
 from contextlib import closing
 from pathlib import Path
@@ -11,10 +12,17 @@ class Inventory:
     items = {"A": [2, 3], "B": [5, 8]}
 
     def plan(self):
-        return {"definition": "inventory-demo", "task": "stock-count", "effect": "review_report",
-                "flag": "candidate_found", "action": "review_candidate", "adapter": "offline",
-                "input_revision": digest(self.items), "validator": "count-v1",
-                "batches": [{"id": key} for key in self.items]}
+        return {
+            "definition": "inventory-demo",
+            "task": "stock-count",
+            "effect": "review_report",
+            "flag": "candidate_found",
+            "action": "review_candidate",
+            "adapter": "offline",
+            "input_revision": digest(self.items),
+            "validator": "count-v1",
+            "batches": [{"id": key} for key in self.items],
+        }
 
     def request(self, batch, attempt):
         return self.items[batch["id"]]
@@ -47,6 +55,7 @@ class Local:
 
 def demo():
     from main import engine
+
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "demo.db"
         job = Inventory()
@@ -59,7 +68,10 @@ def demo():
             blocked = engine(mem).wake(job, Local)
             control(mem, "resume")
             engine(mem).wake(job, Local)
-            return {"demo": "离线盘点。只使用临时数据库，不连接 Codex。",
-                    "暂停后待办": paused["next"], "重新打开后尝试派发": blocked,
-                    "恢复后回执": {r["batch_id"]: r["answer"] for r in mem.records("receipts")},
-                    "结果": summary(mem.state())["reason"]}
+            return {
+                "demo": "离线盘点。只使用临时数据库，不连接 Codex。",
+                "暂停后待办": paused["next"],
+                "重新打开后尝试派发": blocked,
+                "恢复后回执": {r["batch_id"]: r["answer"] for r in mem.records("receipts")},
+                "结果": summary(mem.state())["reason"],
+            }

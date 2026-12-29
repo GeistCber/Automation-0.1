@@ -1,4 +1,5 @@
 """Simulated ACP only. No live CLI, user account, previous instance or book."""
+
 import importlib.util
 import os
 from pathlib import Path
@@ -27,29 +28,60 @@ class AntigravityAction(unittest.TestCase):
         self.host = self.constructor.return_value.__enter__.return_value
 
         self.view = {
-            "instance": "prior", "revision": 26, "previous_executor": "codex-app-server",
-            "mode": "paused", "last_stop": {"reason": "manual_hold", "closed_at_request": 2},
+            "instance": "prior",
+            "revision": 26,
+            "previous_executor": "codex-app-server",
+            "mode": "paused",
+            "last_stop": {"reason": "manual_hold", "closed_at_request": 2},
             "task": "test-review",
-            "batches": [{"id": "a", "lines": [7, 8]}, {"id": "b", "lines": [9, 10]},
-                        {"id": "c", "lines": [11, 12]}],
-            "receipts": [{"batch_id": "a", "effect_id": "first"}, {"batch_id": "b", "effect_id": "last"}],
+            "batches": [
+                {"id": "a", "lines": [7, 8]},
+                {"id": "b", "lines": [9, 10]},
+                {"id": "c", "lines": [11, 12]},
+            ],
+            "receipts": [
+                {"batch_id": "a", "effect_id": "first"},
+                {"batch_id": "b", "effect_id": "last"},
+            ],
         }
         self.expected = {
-            "instance": "prior", "revision": 26, "previous_executor": "codex-app-server",
-            "last_batch": "b", "stop_reason": "manual_hold", "next_batch": "c", "last_effect": "last",
+            "instance": "prior",
+            "revision": 26,
+            "previous_executor": "codex-app-server",
+            "last_batch": "b",
+            "stop_reason": "manual_hold",
+            "next_batch": "c",
+            "last_effect": "last",
         }
         self.request = {"prompt": "synthetic job", "schema": {"type": "object"}}
-        self.packet = {"api": 1, "token": "t", "inputs": {
-            "request": self.request, "handoff": {"view": self.view, "expected": self.expected}}}
-        self.binding = {"adapter": "antigravity-acp", "transport": "acp-stdio", "server_pid": 123,
-                        "model": "gemini-test", "version": "1.0", "thread": "sess"}
-        self.transport = {"turn": "sess/rpc-4", "status": "completed",
-                          "observed": ["session/update:agent_message_chunk", "session/prompt:end_turn"]}
+        self.packet = {
+            "api": 1,
+            "token": "t",
+            "inputs": {
+                "request": self.request,
+                "handoff": {"view": self.view, "expected": self.expected},
+            },
+        }
+        self.binding = {
+            "adapter": "antigravity-acp",
+            "transport": "acp-stdio",
+            "server_pid": 123,
+            "model": "gemini-test",
+            "version": "1.0",
+            "thread": "sess",
+        }
+        self.transport = {
+            "turn": "sess/rpc-4",
+            "status": "completed",
+            "observed": ["session/update:agent_message_chunk", "session/prompt:end_turn"],
+        }
         self.answer = {"attempt": "test", "batch": "c", "rows": []}
         self.host.bind.return_value = self.binding
         self.host.quota.return_value = 90
         self.host.read_memory.return_value = self.expected.copy()
-        self.host.request_id.side_effect = lambda: self.transport["turn"] if self.host.execute.called else "sess/rpc-3"
+        self.host.request_id.side_effect = (
+            lambda: self.transport["turn"] if self.host.execute.called else "sess/rpc-3"
+        )
         self.started = "sess/rpc-4"
 
         def execute(request, started):
@@ -70,14 +102,23 @@ class AntigravityAction(unittest.TestCase):
         self.assertEqual(evidence["handoff"]["view_digest"], digest(self.view))
         self.host.read_memory.assert_called_once_with(self.view)
         self.assertEqual(self.host.execute.call_args.args[0], self.request)
-        self.assertEqual([c[0] for c in self.host.method_calls if c[0] in ("read_memory", "execute")],
-                         ["read_memory", "execute"])
+        self.assertEqual(
+            [c[0] for c in self.host.method_calls if c[0] in ("read_memory", "execute")],
+            ["read_memory", "execute"],
+        )
         self.constructor.return_value.__exit__.assert_called_once()
 
     def test_wrong_ack_never_receives_job(self):
-        for key, wrong in (("instance", "other"), ("revision", 25), ("revision", 26.0),
-                           ("previous_executor", "antigravity-acp"), ("last_batch", "a"),
-                           ("stop_reason", "quota"), ("next_batch", "b"), ("last_effect", "first")):
+        for key, wrong in (
+            ("instance", "other"),
+            ("revision", 25),
+            ("revision", 26.0),
+            ("previous_executor", "antigravity-acp"),
+            ("last_batch", "a"),
+            ("stop_reason", "quota"),
+            ("next_batch", "b"),
+            ("last_effect", "first"),
+        ):
             with self.subTest(key=key, wrong=wrong):
                 self.host.read_memory.return_value = {**self.expected, key: wrong}
                 with self.assertRaises((ValueError, RuntimeError)):

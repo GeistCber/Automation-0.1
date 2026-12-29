@@ -1,0 +1,45 @@
+# 开发与验证
+
+从仓库根目录运行 `python -B -X utf8 -m automation`。默认使用临时数据库，可以离线验证事件去重、延期和重启恢复。运行 `python -B -X utf8 -m automation exercise` 可检查盘点链路。真实宿主需要单独绑定，操作说明见[运行手册](运行手册0.5.md)。
+
+## 按改动找代码
+
+| 要改的行为 | 从哪里开始 | 如何验证 |
+| --- | --- | --- |
+| 命令行参数、退出码、JSON 输出 | [参数校验](../automation/arguments.py) → [路由](../automation/cli.py) → [命令实现](../automation/commands.py) | `test_cli_contract` |
+| 盘点、差额和本地执行者 | [盘点适配器](../jobs/inventory/adapter.py)和[隔离进程](../jobs/inventory/worker.py) | `test_business05` |
+| 版次、译校和副本合入 | [译校目录](../jobs/edition)内的材料解析、快照校验、对照及合入。旧核校任务使用[双语核校规则](../jobs/translation.py) | `test_edition05`、`test_edition_isolation` |
+| 增加可选业务和流程 | [业务注册表](../jobs/registry.py)、[定义样例](../extensions/business05)、[定义校验](../pull05/plan.py) | `test_plan05` |
+| 事件落库、会话占用、领取与暂停 | [事件收件箱](../pull05/events.py)、[占用记录](../pull05/occupancy.py)、[领取与状态转换](../pull05/broker.py) | `test_events05`、`test_broker05` |
+| 调度和通知 | [调度器](../pull05/scheduler.py) → [派发](../pull05/dispatch.py) → [宿主投递](../pull05/delivery.py)。[消息模板](../pull05/messages.py)只生成文本 | `test_scheduler05`、`test_bridge05`、`test_native_proof05` |
+| 通用流程与动作 | [状态机](../kernel03)、[动作协议](../actions04)、[外部适配器](../adapters) | `test_runtime03`、`test_protocol04`、`test_action_plugins` |
+
+新业务优先放在 `jobs/<业务名>/`，按需要拆分解析、校验和存储。通过注册表选择业务。生产模块可以调用共用库，不能依赖 `verification` 或命令行入口。测试通过公开命令和业务接口检查结果。每个业务无需预建一套空目录。
+
+## 修改边界
+
+- **配置和数据**　译校的历史配置及快照放在 [config/translation](../config/translation)，由 [config](../config/__init__.py) 按源码位置定位。流程定义和样例放在 [extensions/business05](../extensions/business05)。实例数据库、会话记录和本机绑定应留在专用副本。
+- **消息和协议**　原生通知的文字用于关联取证。改文案时先考虑已有任务如何继续核验。保留协议规定的 JSON 字段、动作名和已登记的脚本路径。涉及事务边界的 SQL 随对应存储操作维护，查询值使用参数绑定。
+- **可读性**　Python 函数和局部变量用 `snake_case`，类用 `PascalCase`，常量用 `UPPER_SNAKE_CASE`。给公开接口和复杂流程补充类型及文档字符串，说明输入、返回值、副作用、事务边界和重试条件。
+- **格式**　[pyproject.toml](../pyproject.toml) 设置 100 列和 Ruff 的 E501、类名、函数名及参数命名检查。动作包清单用摘要锁定 `run.py`。格式工具跳过这类脚本，修改它们时须同步核对动作清单、历史批准和兼容性。
+
+## 运行验证
+
+首次打开 [AutomationKernel.code-workspace](../AutomationKernel.code-workspace) 时选择 Python 解释器。第一个调试项使用离线演示，默认测试任务使用标准库 `unittest`。安装 Ruff 扩展后，工作区按项目配置保存时格式化。使用下列两条检查命令需要 `uvx`，首次获取工具可能联网。运行程序和标准库测试无需安装 Ruff。
+
+```powershell
+uvx ruff@0.14.10 format --check .
+uvx ruff@0.14.10 check .
+python -B -X utf8 -m unittest verification.test_cli_contract verification.test_edition_isolation
+python -B -X utf8 -m unittest verification.test_broker05 verification.test_scheduler05
+python -B -X utf8 -m unittest discover -s verification
+```
+
+可按模块、测试类、单个用例选择验证范围。单测覆盖规则和异常分支，接口测试检查命令、事务与依赖方向，集成演练使用临时库和模拟执行者。真实跨宿主投递需独立验收，详见[原生队列](native-queue05.md)。
+
+## 迭代与兼容
+
+1. 从同步后的 `main` 新建短分支，例如 `git switch -c feat/inventory-export`。一个分支完成一项可独立审查的变更。
+2. 在原功能目录修改代码、测试和说明。用 Git 提交记录演进，避免复制目录或给同一功能重复追加版本后缀。
+3. 先跑对应测试，再跑格式检查与全量离线测试。核对差异中没有私有数据，再评审、合并回主分支。
+4. 现有 `automation03.py`、`automation04.py` 和 `automation05.py` 分别服务迁移演示、统一动作和原生领取。移除入口前先迁移工作区、宿主绑定、历史任务和测试。新脚本可直接使用 `python -m automation`。

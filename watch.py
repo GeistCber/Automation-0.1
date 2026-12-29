@@ -1,4 +1,5 @@
 """Automation 0.2 Windows entry. status is read-only, tick is the scheduled action."""
+
 import argparse
 import hashlib
 import json
@@ -33,10 +34,14 @@ def main():
     if args.action in ("status", "show"):
         if args.action == "show":
             from kernel.summary_zh import render
+
             return render(status(journal))
         return status(journal)
-    if (journal.resolve() != journal or (journal.exists() and journal.stat().st_nlink != 1)
-            or path.is_relative_to(Path("D:/书/哲学著作首版中译").resolve())):
+    if (
+        journal.resolve() != journal
+        or (journal.exists() and journal.stat().st_nlink != 1)
+        or path.is_relative_to(Path("D:/书/哲学著作首版中译").resolve())
+    ):
         raise ValueError("untrusted_runtime_path")
     raw = path.read_bytes()
     if args.action == "tick" and hashlib.sha256(raw).hexdigest() != args.pin:
@@ -48,8 +53,14 @@ def main():
         job.verify_binary()
         job.check_inputs()
         return job.inspect()
-    result = run_once(journal, digest(config), lambda: GuardedReview(config), read_usage, census,
-                      controller=controller)
+    result = run_once(
+        journal,
+        digest(config),
+        lambda: GuardedReview(config),
+        read_usage,
+        census,
+        controller=controller,
+    )
     if result["decision"] in TERMINAL:
         result["disabled"] = disable_task(config["task"])
     return result

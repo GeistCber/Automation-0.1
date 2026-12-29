@@ -38,13 +38,13 @@ Get-ScheduledTaskInfo -TaskName 'Automation02-D054-Antigravity'
 
 | 组件 | 具体职责 |
 |---|---|
-| [注册脚本](windows/Register-Wake.ps1) | 使用当前用户的普通权限，配置系统 Python、绝对路径、时钟触发及并发忽略 |
-| [独立入口](watch.py) 与 [唤醒记录](kernel/wakeup.py) | 选取策略，串行运行，持久化唤醒结果 |
-| [桌面退出实验](extensions/windows_trial.py) 与 [可控扩展](可控扩展.md) | 原绑定沿用桌面退出实验。回查时间、是否要求桌面退出、失败处理均由唤醒策略决定 |
-| [额度解析](adapters/antigravity_quota.py) | 从 Gemini 各有效窗口取最低余量，不使用 Claude、GPT 或旧账号的配额 |
-| [受限单批任务](jobs/guarded_review.py) | 核查目标数据库、原历史、输入文件和反重力可执行文件。只允许原计划的最后一批 |
-| [交接协议](kernel/transfer.py) | 先让新会话复述七项断点信息，再在同一事务中复验、恢复和领取，第二轮才发送本批核校材料 |
-| [ACP 接口](adapters/antigravity_acp.py) | 直接启动隔离的反重力 CLI，使用同一会话的两次请求，拒绝工具及额外权限请求 |
+| [注册脚本](../../windows/Register-Wake.ps1) | 使用当前用户的普通权限，配置系统 Python、绝对路径、时钟触发及并发忽略 |
+| [独立入口](../../watch.py) 与 [唤醒记录](../../kernel/wakeup.py) | 选取策略，串行运行，持久化唤醒结果 |
+| [桌面退出实验](../../extensions/windows_trial.py) 与 [可控扩展](可控扩展.md) | 原绑定沿用桌面退出实验。回查时间、是否要求桌面退出、失败处理均由唤醒策略决定 |
+| [额度解析](../../adapters/antigravity_quota.py) | 从 Gemini 各有效窗口取最低余量，不使用 Claude、GPT 或旧账号的配额 |
+| [受限单批任务](../../jobs/guarded_review.py) | 核查目标数据库、原历史、输入文件和反重力可执行文件。只允许原计划的最后一批 |
+| [交接协议](../../kernel/transfer.py) | 先让新会话复述七项断点信息，再在同一事务中复验、恢复和领取，第二轮才发送本批核校材料 |
+| [ACP 接口](../../adapters/antigravity_acp.py) | 直接启动隔离的反重力 CLI，使用同一会话的两次请求，拒绝工具及额外权限请求 |
 
 - `D:\Automation\内核实测-01\memory.sqlite3` 原有 26 条事件、2 份回执、人工暂停，无在途尝试。核校成功后第三份报告和进度在同一事务提交。重新打开核验原历史摘要、七项交接确认、同一反重力会话的两轮请求、双语引文和最终进度。没有书稿合入权限。
 - `D:\Automation\反重力接手实测-01\wake.sqlite3` 单独记录 Windows 唤醒和决策。无额度时不向翻译记忆追加无关事件。调度器忽略重叠实例，唤醒记录使用 SQLite 写锁，业务领取再次核对版本，每批只能有一份回执。即使终态后 Windows 禁用操作失败，终态记录也会阻止重发。

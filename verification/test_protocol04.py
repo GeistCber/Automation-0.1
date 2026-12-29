@@ -1,4 +1,5 @@
 """Exercise the 0.4 adapters with a temporary 0.3 store and the offline model only."""
+
 import tempfile
 import unittest
 from contextlib import closing
@@ -16,8 +17,9 @@ class Protocol04Tests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.path = Path(folder.name) / "offline.sqlite3"
         self.flow = demo_flow()
-        self.actions = [self.flow["states"][s]["action"]
-                        for s in ("prepare", "model", "verify", "human")]
+        self.actions = [
+            self.flow["states"][s]["action"] for s in ("prepare", "model", "verify", "human")
+        ]
         self.assertNotIn("codex.review", self.actions)
         with closing(Runtime(self.path, create=True)) as rt:
             rt.initialize(Host().bind(demo_seed(), self.flow), self.flow)
@@ -51,7 +53,7 @@ class Protocol04Tests(unittest.TestCase):
             self.assertIn("proof", human["facts"])
             for key in ("request", "answer", "evidence"):
                 self.assertEqual(human["facts"][key], after_model["facts"][key])
-            self.assertEqual(rt.history()[:len(prefix)], prefix)
+            self.assertEqual(rt.history()[: len(prefix)], prefix)
         with closing(Runtime(self.path)) as rt:
             host = Host()
             self.assertEqual(rt.state(), human)

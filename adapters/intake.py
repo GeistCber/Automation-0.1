@@ -8,8 +8,18 @@ QUESTION = (
     "批次填完整 id。信息缺失就返回空对象。"
 )
 
-_KEYS = ["instance", "revision", "previous_executor", "last_batch", "stop_reason", "next_batch", "last_effect"]
+_KEYS = [
+    "instance",
+    "revision",
+    "previous_executor",
+    "last_batch",
+    "stop_reason",
+    "next_batch",
+    "last_effect",
+]
 ANSWER_SCHEMA = {
-    "type": "object", "additionalProperties": False, "required": _KEYS,
+    "type": "object",
+    "additionalProperties": False,
+    "required": _KEYS,
     "properties": {key: {"type": "integer" if key == "revision" else "string"} for key in _KEYS},
 }

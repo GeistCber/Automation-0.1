@@ -1,4 +1,5 @@
-"""Isolated Antigravity ACP v1. No desktop thread, filesystem/terminal capability or scheduled job."""
+"""Isolated Antigravity ACP v1 without desktop, filesystem, terminal or scheduling access."""
+
 import json
 import queue
 import re
@@ -19,7 +20,9 @@ class AcpError(RuntimeError):
 
 def classify(message):
     text = message.lower()
-    if any(x in text for x in ("quota", "resource_exhausted", "usage limit", "credit balance", "额度")):
+    if any(
+        x in text for x in ("quota", "resource_exhausted", "usage limit", "credit balance", "额度")
+    ):
         return "quota"
     if any(x in text for x in ("rate limit", "429", "too many requests")):
         return "rate_limit"
@@ -54,17 +57,35 @@ class Antigravity:
     def __enter__(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="automation-acp-")
         try:
-            self.proc = subprocess.Popen([self.exe, "acp", "--include-default-customizations=false",
-                                          "--disable-telemetry", "--sandbox"],
-                                         cwd=self.tmp.name, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                         stderr=subprocess.DEVNULL,
-                                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            self.proc = subprocess.Popen(
+                [
+                    self.exe,
+                    "acp",
+                    "--include-default-customizations=false",
+                    "--disable-telemetry",
+                    "--sandbox",
+                ],
+                cwd=self.tmp.name,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
             self.worker = threading.Thread(target=self._read, daemon=True)
             self.worker.start()
-            info = self.call("initialize", {"protocolVersion": 1, "clientCapabilities": {},
-                             "clientInfo": {"name": "automation-kernel", "version": "0.1"}})
-            if (info["protocolVersion"] != 1 or not info["agentCapabilities"]["promptCapabilities"].get(
-                    "embeddedContext") or "antigravity" not in info["agentInfo"]["name"].lower()):
+            info = self.call(
+                "initialize",
+                {
+                    "protocolVersion": 1,
+                    "clientCapabilities": {},
+                    "clientInfo": {"name": "automation-kernel", "version": "0.1"},
+                },
+            )
+            if (
+                info["protocolVersion"] != 1
+                or not info["agentCapabilities"]["promptCapabilities"].get("embeddedContext")
+                or "antigravity" not in info["agentInfo"]["name"].lower()
+            ):
                 raise AcpError("需要支持嵌入式上下文的反重力 ACP v1")
             self.version = info["agentInfo"]["version"]
             session = self.call("session/new", {"cwd": self.tmp.name, "mcpServers": []})
@@ -100,7 +121,9 @@ class Antigravity:
             self.inbox.put(None)
 
     def send(self, data):
-        self.proc.stdin.write((json.dumps({"jsonrpc": "2.0", **data}, ensure_ascii=False) + "\n").encode())
+        self.proc.stdin.write(
+            (json.dumps({"jsonrpc": "2.0", **data}, ensure_ascii=False) + "\n").encode()
+        )
         self.proc.stdin.flush()
 
     def call(self, method, params, started=None):
@@ -120,9 +143,16 @@ class Antigravity:
             if "method" in msg:
                 if "id" in msg:
                     if msg["method"] == "session/request_permission":
-                        self.send({"id": msg["id"], "result": {"outcome": {"outcome": "cancelled"}}})
+                        self.send(
+                            {"id": msg["id"], "result": {"outcome": {"outcome": "cancelled"}}}
+                        )
                     else:
-                        self.send({"id": msg["id"], "error": {"code": -32601, "message": "No client tools"}})
+                        self.send(
+                            {
+                                "id": msg["id"],
+                                "error": {"code": -32601, "message": "No client tools"},
+                            }
+                        )
                     raise AcpError("只读接手拒绝额外请求")
                 if msg["method"] != "session/update":
                     continue
@@ -132,7 +162,10 @@ class Antigravity:
                 u = p["update"]
                 if u.get("sessionUpdate") in ("tool_call", "tool_call_update"):
                     raise AcpError("本轮不允许工具调用")
-                if u.get("sessionUpdate") == "agent_message_chunk" and u["content"]["type"] == "text":
+                if (
+                    u.get("sessionUpdate") == "agent_message_chunk"
+                    and u["content"]["type"] == "text"
+                ):
                     parts.append(u["content"]["text"])
                 continue
             if msg.get("id") != self.seq:
@@ -140,8 +173,12 @@ class Antigravity:
             if "error" in msg:
                 err = msg["error"]
                 category = classify(json.dumps(err, ensure_ascii=False))
-                message = re.sub(r"https?://\S+|\b\S+@\S+|\b[\w=-]{36,}", "[hidden]", str(err.get("message")))
-                raise AcpError(f"{method} RPC {err.get('code')} ({category}) {message[:230]}", category)
+                message = re.sub(
+                    r"https?://\S+|\b\S+@\S+|\b[\w=-]{36,}", "[hidden]", str(err.get("message"))
+                )
+                raise AcpError(
+                    f"{method} RPC {err.get('code')} ({category}) {message[:230]}", category
+                )
             response = msg["result"]
             if method != "session/prompt":
                 return response
@@ -154,27 +191,50 @@ class Antigravity:
         return f"{self.thread_id}/rpc-{self.seq}"
 
     def bind(self):
-        return dict(thread=self.thread_id, server_pid=self.proc.pid, model=self.model, transport="acp-stdio",
-                    adapter=self.name, version=self.version)
+        return dict(
+            thread=self.thread_id,
+            server_pid=self.proc.pid,
+            model=self.model,
+            transport="acp-stdio",
+            adapter=self.name,
+            version=self.version,
+        )
 
     def quota(self):
         from .antigravity_quota import read_usage
+
         if not (self.model or "").startswith("gemini-"):
             return None
         return read_usage(self.exe)["remaining"]
 
     def read_memory(self, view):
-        body = {"type": "resource", "resource": {
-            "uri": "automation://memory/checkpoint.json", "mimeType": "application/json",
-            "text": json.dumps(view, ensure_ascii=False)}}
-        return self.call("session/prompt", {"sessionId": self.thread_id,
-                         "prompt": [{"type": "text", "text": QUESTION}, body]})
+        body = {
+            "type": "resource",
+            "resource": {
+                "uri": "automation://memory/checkpoint.json",
+                "mimeType": "application/json",
+                "text": json.dumps(view, ensure_ascii=False),
+            },
+        }
+        return self.call(
+            "session/prompt",
+            {"sessionId": self.thread_id, "prompt": [{"type": "text", "text": QUESTION}, body]},
+        )
 
     def execute(self, request, started):
-        text = ("刚才核对的任务已被操作者显式恢复。只处理本次指定范围。不要调用任何工具。\n"
-                + request["prompt"] + "\n输出的 JSON 必须满足以下 Schema\n"
-                + json.dumps(request["schema"], ensure_ascii=False))
-        answer = self.call("session/prompt", {"sessionId": self.thread_id,
-                           "prompt": [{"type": "text", "text": text}]}, started)
-        return answer, {"turn": self.request_id(), "status": "completed",
-                        "observed": ["session/update:agent_message_chunk", "session/prompt:end_turn"]}
+        text = (
+            "刚才核对的任务已被操作者显式恢复。只处理本次指定范围。不要调用任何工具。\n"
+            + request["prompt"]
+            + "\n输出的 JSON 必须满足以下 Schema\n"
+            + json.dumps(request["schema"], ensure_ascii=False)
+        )
+        answer = self.call(
+            "session/prompt",
+            {"sessionId": self.thread_id, "prompt": [{"type": "text", "text": text}]},
+            started,
+        )
+        return answer, {
+            "turn": self.request_id(),
+            "status": "completed",
+            "observed": ["session/update:agent_message_chunk", "session/prompt:end_turn"],
+        }

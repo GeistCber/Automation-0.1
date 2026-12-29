@@ -1,4 +1,5 @@
 """Read the signed-in Antigravity CLI's Gemini windows without a model turn."""
+
 import json
 import re
 import subprocess
@@ -57,9 +58,15 @@ def parse_usage(text):
 def read_usage(exe):
     with tempfile.TemporaryDirectory(prefix="automation-usage-") as temp:
         try:
-            run = subprocess.run([str(exe), "usage", "--json"], cwd=temp, stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=90,
-                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            run = subprocess.run(
+                [str(exe), "usage", "--json"],
+                cwd=temp,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                timeout=90,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
         except subprocess.TimeoutExpired:
             raise QuotaUnknown("usage_timeout") from None
         if run.returncode:

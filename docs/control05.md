@@ -1,0 +1,69 @@
+# Automation 0.5 的定义、执行与副本验收
+
+在仓库根目录使用 Python 3.10 或更高版本。默认入口 `python -B -X utf8 automation05.py` 只演示收件箱。运行 `python -B -X utf8 automation05.py exercise` 可看一遍临时副本的完整流程。演示里的两个宿主名代表模拟执行者，人工批准也只用于测试。
+
+## 先跑一次独立盘点
+
+下面的 PowerShell 示例创建一个临时的盘点副本。只在这个副本里执行。程序不会连接模型、启动桌面客户端或注册系统任务。第一次运行会停在人工复核。
+
+```powershell
+$lab = Join-Path ([IO.Path]::GetTempPath()) ("count05-" + [guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $lab | Out-Null
+Copy-Item -LiteralPath .\extensions\business05\inventory.json -Destination $lab
+$route = [guid]::NewGuid().ToString()
+$definition = ".\extensions\business05\local-plan.json"
+python -B -X utf8 automation05.py plan install --home $lab --definition $definition
+python -B -X utf8 automation05.py plan bind --home $lab --host local-count --thread $route
+$ticket = python -B -X utf8 automation05.py relay schedule --home $lab --key check-01 --trigger external --plan count-worker --host local-count --thread $route | ConvertFrom-Json
+$event = $ticket.event
+python -B -X utf8 automation05.py worker --home $lab --thread $route --mode invoke --listen 15
+python -B -X utf8 automation05.py report --home $lab --event $event
+```
+
+本例的 `$route` 是新生成的本地进程绑定，不对应任何聊天。工作单的两项差异应为 A01 −2 和 B02 +3。账面数和实盘数保留原样。监听器最多等待指定秒数，找到一项就处理并退出。重启后发现该项已有结果时只核对结果。执行中断且尚未收存时，先对账，避免重复计算。
+
+另建空目录重跑并将 `--mode invoke` 改成 `--mode pull`，可以看到同一张流程图、同一个计算函数的两种交付。前者由协调端把限定材料通过标准输入传给固定的独立 Python 进程，后者由盘点工作进程领取并计算。两者都绑定 `local-count`，留存本机执行回执 `worker_checked`。本地程序仅支持固定的逐项减法，不理解任意自然语言纠正。修改规则后需要新的授权和验证。
+
+## 哪些内容随项目走
+
+| 层次 | 修改位置 | 约束 |
+|---|---|---|
+| 定义 | [翻译](../extensions/business05/review-plan.json)、[盘点](../extensions/business05/count-plan.json)、[本地执行](../extensions/business05/local-plan.json) | 同一份 JSON 指定业务、范围、术语、触发事件、批量、材料与结果字节、可领取次数、预留百分比、执行者和流程。 |
+| 流程与业务 | [注册表](../jobs/registry.py)、[核校规则](../jobs/translation.py)、[盘点规则](../jobs/inventory/adapter.py) | `flow` 为 null 时使用适配器默认图，也可内嵌[流程图](../extensions/business05/inventory-flow.json)。允许变更阶段名和条件，须满足动作契约。领取流程仍要求准备、一次执行、独立校验和人工决定这组能力。 |
+| 实例 | `native05-*.sqlite3`、`stops05.sqlite3` | 冻结定义、交接、候选、暂停与副本成果。跨目录续接使用[受限快照](transfer05.md)。不能直接把这些库当可移植凭据包。 |
+| 本机 | `definitions05.sqlite3`、`scheduler05.sqlite3`、`inbox05.sqlite3` | 绑定实际宿主、会话和副本工作区。换环境后显式重绑。默认不向任意原生会话发送消息。 |
+
+更改定义前用 `plan show --home $lab --name count-worker` 取得旧摘要。编辑项目定义的副本，提高 version 后执行 `plan install --home $lab --definition $newFile --expected $oldDigest`。同名业务不能改变类型。新单使用新版，已有工作单保留原有权限和图。排队后尚未生成工作单的事件遇到定义变化将等待核对。旧单原地任意换图尚未在该入口验证。
+
+## 事件如何进入工作单
+
+本节说明本机流程。需要原生会话时按[两批译校](native-queue05.md)使用单独的 `bridge` 交接。原生定义还要通过来源、目标、轮次、原窗回执和业务对照的验证。
+
+1. `relay schedule` 接受 `external`、`manual` 或 `timer`，定时须带 `--due` 指定 Unix 秒。相同键和内容返回同一事件。同键不同内容报冲突。可信本机控制端负责登记外部事件。
+2. [调度服务](scheduler05.md)收到接收者在线记录后把事件写入本地邮箱。离线、忙碌或等待时保留待办。独立盘点的 `worker --listen` 自行报到，并只取绑定目标。其它接收者需接入 `scheduler presence`、`scheduler run` 或 `serve`，再执行 `relay deliver --home $lab --event $event --remaining $measured`。启用预留额度时，缺少读数或余量不大于预留线均拒绝投递。这里信任控制端提供的读数，宿主内部 token 和真实扣费不受此限制。
+3. 交接在 `claim` 后可见，匹配 `confirm` 回执后给材料。恢复时 `resume` 字段说明上次停止原因、批次、已匹配的引文数和下一处未匹配行，或尚待核对的货号。引文命中不代表整行已验收。只有一次有效的同范围领取能进入新定义工作单。旧原型互相之间保留历史规则。
+4. 对已保存的候选，盘点程序独立复算。原窗候选由操作人核对会话和轮次后执行 `verify`，步骤见[原窗手册](运行手册0.5.md)。应用内工具校验本机环境中的会话编号和实际工作目录，不能隔离同一操作系统用户故意伪造的身份，也不能限制宿主其它工具的系统权限。
+
+## 停止、接管和对账
+
+* `scheduler hold --home $lab --scope count-worker --reason stop --evidence $reason` 冻结调度。待领工作单即使已经到达邮箱也不能领取。明确恢复调度使用 `scheduler resume --home $lab --scope count-worker --evidence $reason`。调度暂停不回收已发出的许可。
+* 对正在执行的工作单，`pause --home $lab --event $event` 才会撤销当前许可并冻结业务。原生钩子也可在核对成功后触发冻结。可用 `correct --text $instruction` 让已领未提交的执行者重新确认，或在暂停后用 `resume --host $hostName --thread $boundId` 显式换人，再用 `wake --local-outbox --remaining $measured`。这些操作均须带 `--home $lab --event $event`。需事先绑定目标。已有候选只允许继续验收。停止不会撤销已落盘成果，也不能证明后台进程全部退出。
+* 工作单邮箱已写入但调度回执丢失时，重复执行原事件的 `relay deliver`。程序核对原事件、目标、投递尝试、代次和唯一邮箱记录，能确认则只补回执。证据不完整时保留待对账状态。外部程序已执行但没有候选时，先检查原执行端，禁止清空数据库或换键再发。
+
+## 人工决定与副本合入
+
+查看 `report` 后，由操作人选择 `approve` 或 `reject`。不要把复核令牌放入公开日志。下列示例仅在已明确决定后使用，变量取自该次报告和实际决定。
+
+```powershell
+python -B -X utf8 automation05.py decide --home $lab --event $event --token $reviewToken --choice $decision
+```
+
+批准时，使用同份报告中的完整候选摘要执行以下步骤。第一步仅把结果写入副本成果表。相同结果重放沿用原回执，冲突或副本材料变化会拒绝合入。最后一步可为本地审计消费者创建一条带成果摘要的后继事件。
+
+```powershell
+python -B -X utf8 automation05.py plan merge --home $lab --event $event --candidate $candidate
+python -B -X utf8 automation05.py plan result --home $lab --event $event
+python -B -X utf8 automation05.py relay finish --home $lab --event $event --next-target local/audit
+```
+
+若决定退回，只执行不带 `--next-target` 的 `relay finish`，调度范围停住，不产生已批准成果。后继 `local/audit` 是本地回执消费者，不会自动启动下一个 AI。任意操作人都不能依赖本例向真实书稿或库存系统发布结果。

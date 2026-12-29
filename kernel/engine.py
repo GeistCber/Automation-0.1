@@ -1,4 +1,5 @@
 """A single wake, one owner and one report at most. No polling daemon or implicit retries."""
+
 import hashlib
 import os
 from contextlib import nullcontext
@@ -20,36 +21,55 @@ def verify_memory(mem, s):
     """Run under the same transaction as the claim. Never advance on a cursor alone."""
     receipts, events = mem.records("receipts"), mem.records("events")
     ids = [b["id"] for b in s["plan"]["batches"]]
-    if not (len(receipts) == s["done"] <= len(ids) and [r["batch_id"] for r in receipts] == ids[:len(receipts)]):
+    if not (
+        len(receipts) == s["done"] <= len(ids)
+        and [r["batch_id"] for r in receipts] == ids[: len(receipts)]
+    ):
         raise ValueError("游标与连续回执不一致")
     if len(events) != s["revision"] or any(
-            (e["instance_id"], e["seq"], e["expected_revision"]) != (s["instance_id"], i, i-1)
-            for i, e in enumerate(events, 1)):
+        (e["instance_id"], e["seq"], e["expected_revision"]) != (s["instance_id"], i, i - 1)
+        for i, e in enumerate(events, 1)
+    ):
         raise ValueError("事件缺失或版本不连续")
     closed = [e for e in events if e["kind"] == "close_confirmed"]
     if len(closed) != len(receipts):
         raise ValueError("结案与回执数不符")
     for rec, event in zip(receipts, closed):
-        if (rec["input_revision"] != s["plan"]["input_revision"]
-                or digest(rec["answer"]) != rec["result_revision"]
-                or rec["attempt_id"] != event["attempt_id"] or rec["batch_id"] != event["batch_id"]
-                or rec["effect_id"] != event["data"]["effect_id"]):
+        if (
+            rec["input_revision"] != s["plan"]["input_revision"]
+            or digest(rec["answer"]) != rec["result_revision"]
+            or rec["attempt_id"] != event["attempt_id"]
+            or rec["batch_id"] != event["batch_id"]
+            or rec["effect_id"] != event["data"]["effect_id"]
+        ):
             raise ValueError("回执无法核对")
     return receipts, events
 
 
 def summary(s):
-    return {"instance": s["instance_id"], "revision": s["revision"], "mode": s["mode"],
-            "policy": rules.version(s.get("extension")),
-            "reason": s["reason"], "last_stop": s["last_stop"], "reserve_percent": s["reserve"],
-            "task": s["plan"]["task"], "done": s["done"], "total": len(s["plan"]["batches"]),
-            "last": s["plan"]["batches"][s["done"]-1] if s["done"] else None,
-            "active": s["active"], "next": current(s)}
+    return {
+        "instance": s["instance_id"],
+        "revision": s["revision"],
+        "mode": s["mode"],
+        "policy": rules.version(s.get("extension")),
+        "reason": s["reason"],
+        "last_stop": s["last_stop"],
+        "reserve_percent": s["reserve"],
+        "task": s["plan"]["task"],
+        "done": s["done"],
+        "total": len(s["plan"]["batches"]),
+        "last": s["plan"]["batches"][s["done"] - 1] if s["done"] else None,
+        "active": s["active"],
+        "next": current(s),
+    }
 
 
 def hold(mem, s, reason):
-    s.update(mode="paused", reason=reason,
-             last_stop={"at": stamp(), "reason": reason, "closed_at_request": s["done"]})
+    s.update(
+        mode="paused",
+        reason=reason,
+        last_stop={"at": stamp(), "reason": reason, "closed_at_request": s["done"]},
+    )
     mem.event(s, "manual_pause" if reason == "manual_hold" else "hold", s["last_stop"])
 
 
@@ -58,19 +78,30 @@ def control(mem, command, attempt=None):
         if command == "stop":
             hold(mem, s, "manual_hold")
         elif command == "reconcile":
-            # Only for this kernel's report-only effects. An uncommitted response may have cost quota.
+            # Only for this kernel's report-only effects.
+            # An uncommitted response may have consumed quota.
             a = s["active"]
             if a and "review" in a:
                 raise ValueError("候选正在等待复核，请使用 approve 或 reject")
             if s["mode"] != "paused" or not a or a["id"] != attempt:
                 raise ValueError("先停止，再核对未结尝试编号")
             receipts, _ = verify_memory(mem, s)
-            saved = any(r["batch_id"] == a["batch"] and r["attempt_id"] == attempt for r in receipts)
+            saved = any(
+                r["batch_id"] == a["batch"] and r["attempt_id"] == attempt for r in receipts
+            )
             if s["plan"]["effect"] != "review_report" or saved != (a["phase"] == "closed"):
                 raise ValueError("回执冲突或不属于只读报告，不能重置")
-            mem.event(s, "evidence_reconciled", {"to": "closed" if saved else "ready",
-                      "no_local_receipt": not saved, "previous_phase": a["phase"],
-                      "operator_confirmed_exit": True}, ["reconciliation_receipt"])
+            mem.event(
+                s,
+                "evidence_reconciled",
+                {
+                    "to": "closed" if saved else "ready",
+                    "no_local_receipt": not saved,
+                    "previous_phase": a["phase"],
+                    "operator_confirmed_exit": True,
+                },
+                ["reconciliation_receipt"],
+            )
             s.update(active=None, reason="reconciled_waiting_for_resume")
         elif command in ("enable", "resume"):
             required = {"enable": "preview", "resume": "paused"}[command]
@@ -87,15 +118,20 @@ class Engine:
     def __init__(self, mem, policy, lifecycle):
         self.mem = mem
         self.rules = policy["protocol_rules"]
-        if (policy["protocol"] != "0.1" or lifecycle["protocol"] != "0.1"
-                or policy["wake"]["per_wake_max_batches"] != 1):
+        if (
+            policy["protocol"] != "0.1"
+            or lifecycle["protocol"] != "0.1"
+            or policy["wake"]["per_wake_max_batches"] != 1
+        ):
             raise ValueError("此内核仅支持 0.1 单次单批")
         self.gates = self.rules["dispatch_checks"]
         self.life = lifecycle
         self.routes = {(a, e): (b, proof) for a, e, b, proof in lifecycle["normal"]}
 
     def gate(self, *flags):
-        return next((action for flag, action in self.gates if flag in flags), self.rules["no_match"])
+        return next(
+            (action for flag, action in self.gates if flag in flags), self.rules["no_match"]
+        )
 
     def step(self, s, event, data):
         a = s["active"]
@@ -129,16 +165,24 @@ class Engine:
                 blocks = rules.evaluate(doc, "before_claim", s, current(s), adapter.name)
                 if blocks:
                     if any(b["do"] == "pause" for b in blocks) and s["mode"] == "enabled":
-                        mem.event(s, "extension_blocked", {"rules": blocks, "version": rules.version(doc)})
+                        mem.event(
+                            s, "extension_blocked", {"rules": blocks, "version": rules.version(doc)}
+                        )
                         hold(mem, s, "extension_pause")
                     return "blocked_by_extension"
             if transfer:
                 from .transfer import confirm_transfer
+
                 confirm_transfer(mem, s, adapter.name, transfer)
             if s["mode"] != "enabled":
                 if s["mode"] == "preview":
                     return "preview"
-                if s["reason"] in ("reconciled_waiting_for_resume", "await_resume", "review_rejected", "extension_pause"):
+                if s["reason"] in (
+                    "reconciled_waiting_for_resume",
+                    "await_resume",
+                    "review_rejected",
+                    "extension_pause",
+                ):
                     return "wait_for_user"
                 return self.gate(s["reason"])
             if s["active"]:
@@ -147,18 +191,26 @@ class Engine:
             if not current(s):
                 return self.gate("all_accepted")
             plan, reserve, batch = s["plan"], s["reserve"], current(s)
-            if plan["effect"] != "review_report" or (not transfer and plan["adapter"] != adapter.name):
+            if plan["effect"] != "review_report" or (
+                not transfer and plan["adapter"] != adapter.name
+            ):
                 raise ValueError("宿主或产物类型与绑定不一致")
             if self.gate(plan["flag"]) != plan["action"]:
                 raise ValueError("派发规则不匹配")
             attempt = uid()
-            s["active"] = {"id": attempt, "batch": batch["id"], "pid": os.getpid(),
-                           "phase": self.life["initial"]}
+            s["active"] = {
+                "id": attempt,
+                "batch": batch["id"],
+                "pid": os.getpid(),
+                "phase": self.life["initial"],
+            }
             if transfer:
                 s["active"]["scope"] = "one_batch"
             if doc:
                 s["active"].update(extension=rules.version(doc), executor=adapter.name)
-                mem.event(s, "extension_bound", {"name": doc["name"], "version": rules.version(doc)})
+                mem.event(
+                    s, "extension_bound", {"name": doc["name"], "version": rules.version(doc)}
+                )
             self.step(s, "claim_confirmed", {"input_revision": plan["input_revision"]})
         stage = "untrusted_snapshot"
         try:
@@ -166,7 +218,7 @@ class Engine:
                 raise ValueError("输入指纹变化")
             request = job.request(batch, attempt)
             stage = "unbound"
-            with (nullcontext(adapter) if transfer else adapter()) as host:
+            with nullcontext(adapter) if transfer else adapter() as host:
                 try:
                     before = host.quota() if reserve is not None else None
                 except Exception:
@@ -177,14 +229,18 @@ class Engine:
                     if reason or s["mode"] != "enabled":
                         return self.release(s, reason or "manual_hold")
                 binding = host.bind()
-                if transfer and (binding["thread"] != transfer["session"]
-                                 or binding.get("adapter") != transfer["executor"]):
+                if transfer and (
+                    binding["thread"] != transfer["session"]
+                    or binding.get("adapter") != transfer["executor"]
+                ):
                     raise ValueError("接手会话在恢复时发生变化")
                 with mem.edit() as s:
                     self.owner(s, attempt)
                     if s["mode"] != "enabled":
                         return self.release(s, "manual_hold")
-                    self.step(s, "execution_started", {**binding, "request_digest": digest(request)})
+                    self.step(
+                        s, "execution_started", {**binding, "request_digest": digest(request)}
+                    )
                 stage = "unknown_outcome"
 
                 def started(turn):
@@ -221,9 +277,17 @@ class Engine:
                             hold(mem, s, "quota_unconfirmed")
                     elif stage == "unknown_outcome":
                         rule = self.life["lost_outcome"]
-                        mem.event(s, rule["event"], {"from": a["phase"], "to": rule["to"],
-                                  "error": type(exc).__name__, "code": getattr(exc, "code", None)},
-                                  [rule["required_evidence"]])
+                        mem.event(
+                            s,
+                            rule["event"],
+                            {
+                                "from": a["phase"],
+                                "to": rule["to"],
+                                "error": type(exc).__name__,
+                                "code": getattr(exc, "code", None),
+                            },
+                            [rule["required_evidence"]],
+                        )
                         a["phase"] = rule["to"]
                         if s["mode"] == "enabled":
                             hold(mem, s, stage)
@@ -244,11 +308,17 @@ class Engine:
             a = s["active"]
             if a.get("extension") != rules.version(s.get("extension")):
                 raise ValueError("执行期间扩展版本发生变化")
-            if not a.get("turn") or evidence["turn"] != a["turn"] or evidence["status"] != "completed":
+            if (
+                not a.get("turn")
+                or evidence["turn"] != a["turn"]
+                or evidence["status"] != "completed"
+            ):
                 raise ValueError("宿主回执与请求不一致")
             result = digest(answer)
             self.step(s, "candidate_located", {"result_revision": result, **evidence})
-            actions = rules.evaluate(s.get("extension"), "before_commit", s, current(s), a.get("executor"), answer)
+            actions = rules.evaluate(
+                s.get("extension"), "before_commit", s, current(s), a.get("executor"), answer
+            )
             for rule in actions:
                 self.mem.event(s, "extension_step", {"point": "before_commit", **rule})
             stages = [r["id"] for r in actions if r["do"] == "review"]
@@ -270,12 +340,21 @@ class Engine:
                 raise ValueError("复核编号不匹配或已处理")
             _, events = verify_memory(self.mem, s)
             packet = review["candidate"]
-            proof, = [e["data"] for e in events if e["kind"] == "review_requested"
-                      and e["attempt_id"] == active["id"]]
-            approved = [e["data"]["stage"] for e in events if e["kind"] == "review_approved"
-                        and e["attempt_id"] == active["id"]]
-            if (digest(packet) != proof["digest"] or active["extension"] != rules.version(s["extension"])
-                    or approved + review["stages"] != proof["stages"]):
+            (proof,) = [
+                e["data"]
+                for e in events
+                if e["kind"] == "review_requested" and e["attempt_id"] == active["id"]
+            ]
+            approved = [
+                e["data"]["stage"]
+                for e in events
+                if e["kind"] == "review_approved" and e["attempt_id"] == active["id"]
+            ]
+            if (
+                digest(packet) != proof["digest"]
+                or active["extension"] != rules.version(s["extension"])
+                or approved + review["stages"] != proof["stages"]
+            ):
                 raise ValueError("候选结果或扩展版本已变化")
             stage = review["stages"][0]
             if not approve:
@@ -301,10 +380,19 @@ class Engine:
         a, plan = s["active"], s["plan"]
         result = digest(answer)
         self.step(s, "review_passed", {"validator": plan["validator"]})
-        receipt = dict(effect_id=uid(), batch_id=a["batch"], attempt_id=a["id"],
-                       input_revision=plan["input_revision"], result_revision=result,
-                       kind=plan["effect"], evidence_refs=[binding["thread"], a["turn"]],
-                       verified_at=stamp(), binding=binding, transport=evidence, answer=answer)
+        receipt = dict(
+            effect_id=uid(),
+            batch_id=a["batch"],
+            attempt_id=a["id"],
+            input_revision=plan["input_revision"],
+            result_revision=result,
+            kind=plan["effect"],
+            evidence_refs=[binding["thread"], a["turn"]],
+            verified_at=stamp(),
+            binding=binding,
+            transport=evidence,
+            answer=answer,
+        )
         if a.get("extension"):
             receipt["extension"] = a["extension"]
         self.mem.receipt(receipt)
@@ -313,14 +401,19 @@ class Engine:
         self.step(s, "close_confirmed", {"effect_id": receipt["effect_id"]})
         batch = current(s)
         s["done"] += 1
-        actions = rules.evaluate(s.get("extension"), "after_close", s, batch, a.get("executor"), answer)
+        actions = rules.evaluate(
+            s.get("extension"), "after_close", s, batch, a.get("executor"), answer
+        )
         for rule in actions:
             self.mem.event(s, "extension_step", {"point": "after_close", **rule})
         if current(s) and (s["mode"] == "enabled" or s["reason"] == "review_required"):
             if any(r["do"] == "pause" for r in actions):
                 hold(self.mem, s, "extension_pause")
-            elif (s["reason"] == "review_required" and a.get("scope") != "one_batch"
-                  and any(r["do"] == "ready" for r in actions)):
+            elif (
+                s["reason"] == "review_required"
+                and a.get("scope") != "one_batch"
+                and any(r["do"] == "ready" for r in actions)
+            ):
                 s.update(mode="enabled", reason="ready")
                 self.mem.event(s, "extension_ready", {"next": current(s)["id"]})
         if s["mode"] == "enabled":

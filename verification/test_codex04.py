@@ -1,4 +1,5 @@
 """Protocol checks for codex.review. No live model, CLI, account or book is used."""
+
 import importlib.util
 import io
 import json
@@ -27,11 +28,18 @@ class CodexAction(unittest.TestCase):
         self.addCleanup(factory.stop)
         self.host = self.constructor.return_value.__enter__.return_value
         self.host.quota.return_value = 65
-        self.binding = {"thread": "mock-thread", "model": "mock-model",
-                        "adapter": "codex-app-server", "ephemeral": True}
+        self.binding = {
+            "thread": "mock-thread",
+            "model": "mock-model",
+            "adapter": "codex-app-server",
+            "ephemeral": True,
+        }
         self.host.bind.return_value = self.binding
-        self.transport = {"turn": "mock-turn", "status": "completed",
-                          "observed": ["turn/started", "item/completed:agentMessage", "turn/completed"]}
+        self.transport = {
+            "turn": "mock-turn",
+            "status": "completed",
+            "observed": ["turn/started", "item/completed:agentMessage", "turn/completed"],
+        }
 
         def execute(request, started):
             started("mock-turn")
@@ -41,16 +49,27 @@ class CodexAction(unittest.TestCase):
 
     def invoke(self):
         out, err = io.StringIO(), io.StringIO()
-        with patch.object(sys, "stdin", io.StringIO(json.dumps(self.packet))), \
-                redirect_stdout(out), redirect_stderr(err):
+        with (
+            patch.object(sys, "stdin", io.StringIO(json.dumps(self.packet))),
+            redirect_stdout(out),
+            redirect_stderr(err),
+        ):
             status = plugin.main()
         return status, out.getvalue(), err.getvalue()
 
     def test_fresh_thread_and_bound_turn(self):
         status, out, err = self.invoke()
         self.assertEqual((status, err), (0, ""))
-        self.assertEqual(json.loads(out), {"token": "entry-7", "result": {"answer": {"rows": []},
-                          "evidence": {"binding": self.binding, "transport": self.transport}}})
+        self.assertEqual(
+            json.loads(out),
+            {
+                "token": "entry-7",
+                "result": {
+                    "answer": {"rows": []},
+                    "evidence": {"binding": self.binding, "transport": self.transport},
+                },
+            },
+        )
         self.assertEqual([c[0] for c in self.host.method_calls], ["quota", "bind", "execute"])
         self.assertEqual(self.host.execute.call_args.args[0], self.request)
         self.constructor.return_value.__exit__.assert_called_once()
@@ -97,7 +116,14 @@ class CodexAction(unittest.TestCase):
         env = {k: os.environ[k] for k in ("SYSTEMROOT", "TEMP", "TMP") if k in os.environ}
         env["PATH"] = ""
         with tempfile.TemporaryDirectory() as cwd:
-            p = subprocess.run([sys.executable, "-I", "-S", "-B", "-X", "utf8", str(PACKAGE / "run.py")],
-                               cwd=cwd, input="{}", capture_output=True, encoding="utf-8", timeout=10, env=env)
+            p = subprocess.run(
+                [sys.executable, "-I", "-S", "-B", "-X", "utf8", str(PACKAGE / "run.py")],
+                cwd=cwd,
+                input="{}",
+                capture_output=True,
+                encoding="utf-8",
+                timeout=10,
+                env=env,
+            )
         self.assertEqual((p.returncode, p.stdout), (2, ""))
         self.assertIn("动作信封无效", p.stderr)

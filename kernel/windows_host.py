@@ -1,4 +1,5 @@
 """Observe the actual Windows processes at each operation. No process is stopped."""
+
 import csv
 import io
 import os
@@ -7,9 +8,13 @@ import subprocess
 
 
 def system_command(exe, *args):
-    return subprocess.run([str(Path(os.environ["SystemRoot"]) / "System32" / exe), *args],
-                          capture_output=True, stdin=subprocess.DEVNULL, timeout=25,
-                          creationflags=subprocess.CREATE_NO_WINDOW)
+    return subprocess.run(
+        [str(Path(os.environ["SystemRoot"]) / "System32" / exe), *args],
+        capture_output=True,
+        stdin=subprocess.DEVNULL,
+        timeout=25,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )
 
 
 def census():
@@ -20,12 +25,18 @@ def census():
     running = {int(r[1]): r[0].casefold() for r in rows if len(r) >= 2 and r[1].isdigit()}
     if os.getpid() not in running:
         raise RuntimeError("incomplete_process_census")
-    relevant = {str(pid): name for pid, name in running.items()
-                if name in ("codex.exe", "chatgpt.exe", "codexdesktop.exe")
-                or name.startswith("codex-")}
+    relevant = {
+        str(pid): name
+        for pid, name in running.items()
+        if name in ("codex.exe", "chatgpt.exe", "codexdesktop.exe") or name.startswith("codex-")
+    }
     counts = {name: list(relevant.values()).count(name) for name in sorted(set(relevant.values()))}
-    return {"parent_pid": os.getppid(), "parent": running.get(os.getppid()),
-            "codex": counts, "absent": not relevant}
+    return {
+        "parent_pid": os.getppid(),
+        "parent": running.get(os.getppid()),
+        "codex": counts,
+        "absent": not relevant,
+    }
 
 
 def disable_task(name):

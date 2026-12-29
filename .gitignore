@@ -1,4 +1,7 @@
 __pycache__/
+.ruff_cache/
+.pytest_cache/
+.coverage
 *.py[cod]
 *.sqlite3*
 *.db

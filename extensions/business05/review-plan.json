@@ -1,0 +1,10 @@
+{
+  "name": "review-copy", "version": 1, "business": "translation",
+  "scope": [11, 12],
+  "terms": ["OCR 保留原样，编号不清时标明疑点。"],
+  "limits": {"max_rows": 2, "max_request_bytes": 24576, "max_response_bytes": 8192, "max_claims": 2},
+  "allowed_hosts": ["codex", "antigravity"],
+  "events": ["external", "manual", "result", "timer"],
+  "reserve_percent": 15,
+  "flow": null
+}

@@ -1,44 +1,68 @@
 # Automation 0.5　原生会话领取原型
 
-**[实测与 A01–A09 验收表](原生会话0.5.md)** · **[启动、绑定和操作说明](运行手册0.5.md)** · [统一工作区](AutomationKernel.code-workspace)
+**[实测与 A01–A09 验收表](docs/原生会话0.5.md)** · **[启动、绑定和操作说明](docs/运行手册0.5.md)** · [开发与验证](docs/development.md) · [统一工作区](AutomationKernel.code-workspace)
 
-Python 3.10 以上版本。在本目录运行 `python -B -X utf8 automation05.py` 或选择工作区第一个启动项，默认在临时库演示盘点事件、延期、重启和去重。首次打开无需账户及模型。运行 `python -B -X utf8 -m unittest discover -s verification` 做离线验证。真实原窗实验另需本机已登录的客户端和独立副本。
+## 首次运行
 
-0.5 保留 0.4 的主动执行路径。新增的领取路径在 [pull05](pull05) 中，外部服务只投递事件标识，原生对话自行领取、核对记忆和提交。操作者另行核对原窗证据。
+在仓库根目录使用 Python 3.10 或更高版本。打开 [AutomationKernel.code-workspace](AutomationKernel.code-workspace)，选择 Python 解释器。使用 F5 调试需要 VS Code 的 Python 和 Python Debugger 扩展。也可以直接运行下表中的命令。
 
-**原生停止联动**　先登记事件，用 `hook-spec` 查看本机专用钩子配置，按[操作手册](运行手册0.5.md#让按钮自动暂停)绑定信号源并用 `wake --watch-seconds 600` 启动观察。Codex 实窗已通过会话记录自动暂停。内核冻结当前动作、撤销许可并拦截同批次的新派发，只有显式恢复可以解除对应的暂停。已有候选继续保留。宿主、信号来源和测试限制见[实测记录](原生会话0.5.md#新增的原窗停止实验)。
+| 目标 | 工作区入口 | 命令 |
+| --- | --- | --- |
+| 检查首次启动 | 第一个启动项，默认离线演示 | `python -B -X utf8 -m automation` |
+| 试跑完整盘点 | 第二个启动项，盘点副本全流程 | `python -B -X utf8 -m automation exercise` |
+| 运行离线测试 | 默认测试任务 | `python -B -X utf8 -m unittest discover -s verification` |
 
-**个人区实测**　Windows 路径修复后，重启过的个人区 Codex 在原对话里核校时收到停止信号，单独 Interrupt 钩子已自动暂停并撤销领取。旧令牌迟交被拒，重开内核后仍阻止重派。新建对话还验证了双通道只撤销一次。测试用钩子已移除。详见[原对话复测](原生会话0.5.md#原对话路径修复复测)与[诊断入口](运行手册0.5.md#在个人登录区对照-interrupt-加载时机)。
+默认演示使用临时库，输出中“重复事件合并”和“重启后未重发”均应为 `true`。上述命令无需登录或连接模型。真实原窗实验另需已登录的客户端和独立副本。
 
-## Automation 0.4　统一动作协议
+新命令统一从 [automation](automation) 进入。工作区和已登记的宿主可继续使用 [automation05.py](automation05.py)，两种入口调用同一套命令实现。要修改业务逻辑、宿主消息或数据库操作，先看[代码目录与测试对应表](docs/development.md#按改动找代码)。
 
-**[0.4 实测、协议和操作指南](统一动作0.4.md)**　打开工作区，选择第二项启动 0.4 离线演示。也可执行 `python -B -X utf8 automation04.py`。默认无模型调用。VS Code 调试使用 Python 和 Python Debugger 扩展。
+当前操作与验收记录见 [docs](docs)，早期译校配置和只读快照见 [config/translation](config/translation)。这些配置和本机实例的数据库分别保存。
 
-**[反重力独立动作与跨执行者实测](反重力动作0.4.md)**　新实例在 `init` 时用 `--executor antigravity` 选择反重力，省略此选项沿用 Codex。已实测从 Codex 第 26 条事件的独立归档恢复，反重力先复述七项交接信息，再核校 D054 第 11–12 行并写回新实例。一次派发有两轮模型请求。旧实例、原书稿和原自动化不参与调度。
+0.5 保留 0.4 的主动执行路径。新增的领取路径在 [pull05](pull05) 中，原生对话自行领取、核对记忆和提交。旧实验由操作者核对原窗证据，新队列增加了原始会话记录与提交摘要的关联校验。
+
+**从原翻译项目验收**　[两批译校定义](extensions/business05/edition-plan.json)以《第四组答辩》第 83 段为起点，先交 Codex 核校第 84–85 段，再由批准并合入的回执触发反重力核校第 86–87 段。见[原项目对照](docs/source05.md)和[原生队列操作与证据](docs/native-queue05.md)。真实首单已入队，尚未投递。两批在临时库用合成会话走完，真实跨端流程待验。
+
+**试跑完整的副本流程**　运行 `python -B -X utf8 automation05.py exercise`。程序在临时目录用模拟执行者演示盘点、纠正、停止、重开、换执行者、人工决定和一次性合入。要运行真正的本地盘点进程，见[定义与副本操作](docs/control05.md)。另有[持久调度](docs/scheduler05.md)和[迁移与重新绑定](docs/transfer05.md)。新定义默认只向本机邮箱交付，原生客户端接入仍按专用会话单独验证。
+
+**反重力实测**　额度恢复后沿用原许可，追加校勘命中 11 组引文，模型正常结束。此次没有可匹配的原窗取消回调，工作单保持已确认且未提交。暂停联动仍待实测。见[原单时间线](docs/原生会话0.5.md#新增的原窗停止实验)。
+
+**原生停止联动**　先登记事件，用 `hook-spec` 查看本机专用钩子配置，按[操作手册](docs/运行手册0.5.md#让按钮自动暂停)绑定信号源并用 `wake --watch-seconds 600` 启动观察。Codex 实窗已通过会话记录自动暂停。内核冻结当前动作、撤销许可并拦截同批次的新派发，只有显式恢复可以解除对应的暂停。已有候选继续保留。宿主、信号来源和测试限制见[实测记录](docs/原生会话0.5.md#新增的原窗停止实验)。
+
+**个人区实测**　Windows 路径修复后，重启过的个人区 Codex 在原对话里核校时收到停止信号，单独 Interrupt 钩子已自动暂停并撤销领取。旧令牌迟交被拒，重开内核后仍阻止重派。新建对话还验证了双通道只撤销一次。测试用钩子已移除。详见[原对话复测](docs/原生会话0.5.md#原对话路径修复复测)与[诊断入口](docs/运行手册0.5.md#在个人登录区对照-interrupt-加载时机)。
+
+## 历史版本与兼容入口
+
+早期版本的实测记录与操作手册已归入 [docs/history](docs/history)。下文的命令都从仓库根目录执行。
+
+### Automation 0.4　统一动作协议
+
+**[0.4 实测、协议和操作指南](docs/history/统一动作0.4.md)**　在工作区选择第三项“Automation 0.4 · 统一动作离线演示”。也可执行 `python -B -X utf8 automation04.py`。默认无模型调用。VS Code 调试使用 Python 和 Python Debugger 扩展。
+
+**[反重力独立动作与跨执行者实测](docs/history/反重力动作0.4.md)**　新实例在 `init` 时用 `--executor antigravity` 选择反重力，省略此选项沿用 Codex。已实测从 Codex 第 26 条事件的独立归档恢复，反重力先复述七项交接信息，再核校 D054 第 11–12 行并写回新实例。一次派发有两轮模型请求。旧实例、原书稿和原自动化不参与调度。
 
 本地程序、两种执行者和人工复核使用同一份生命周期定义及同一个 0.3 内核。以下 0.3、0.2 的研究记录保留各自版本的实测时间和入口。旧 Windows 接手实验在 2026 年 12 月 29 日已处于停用状态。
 
-## Automation 0.3　由扩展定义生命周期
+### Automation 0.3　由扩展定义生命周期
 
-**[0.3 迁移与副本实测](生命周期0.3.md)**　执行 `python -B -X utf8 automation03.py`，或选择工作区中的 0.3 离线迁移演示。
+**[0.3 迁移与副本实测](docs/history/生命周期0.3.md)**　执行 `python -B -X utf8 automation03.py`，或选择工作区中的 0.3 离线迁移演示。
 
 运行内核在 [kernel03](kernel03)，可编辑的流程在 [extensions/lifecycle](extensions/lifecycle)，每个运行实例单独保存在外部 SQLite 文件。D054 副本已实测四条路径和中途换版。0.3 使用此前的真实核校报告作候选，重新核对引文，不连接模型。旧暂停库和已登记的 Windows 任务继续使用 0.2。
 
-## 0.2　可替换的自动化规则与独立唤醒
+### 0.2　可替换的自动化规则与独立唤醒
 
 以《哲学著作首版中译》为样本 · 2026 年 12 月 28 日 · 沿用 0.1 的记忆协议和 SQLite 数据库
 
-**[改变范围和生命周期](可控扩展.md)**　在本目录执行 `python -B -X utf8 main.py rules-demo`。同一个任务可以直接结案、逐批暂停，也可以在写回前等待两次复核。规则可以换、可以撤回。演示只用临时记忆，现有 Windows 实验继续沿用原授权。
+**[改变范围和生命周期](docs/history/可控扩展.md)**　在本目录执行 `python -B -X utf8 main.py rules-demo`。同一个任务可以直接结案、逐批暂停，也可以在写回前等待两次复核。规则可以换、可以撤回。演示只用临时记忆，现有 Windows 实验继续沿用原授权。
 
-**[Windows 独立运行与验证](Windows独立运行.md)**　任务计划服务已按时启动系统 Python，成功读取反重力的真实额度 0%。本机旧的 Codex 定时跟进已暂停。唯一授权的待办为 D054 第 11–12 行。首次测试时桌面进程仍在，完全退出后额度查询和真实模型写回的证据请查本机运行记录。
+**[Windows 独立运行与验证](docs/history/Windows独立运行.md)**　任务计划服务已按时启动系统 Python，成功读取反重力的真实额度 0%。本机旧的 Codex 定时跟进已暂停。唯一授权的待办为 D054 第 11–12 行。首次测试时桌面进程仍在，完全退出后额度查询和真实模型写回的证据请查本机运行记录。
 
 本机可在此目录执行 `python -B -X utf8 watch.py show --binding "D:/Automation/反重力接手实测-01/watch.json"`。这个命令只查看运行记录。自动接手期间请保留原暂停点，避免手动派发。
 
 **0.2 旧入口**　选择工作区中的“Automation 0.2 · 离线演示”，或运行 `python -B -X utf8 main.py`。
 
-**副本实测已完成两批，实例保持暂停。** [实测记录](实测记录.md) 给出停点、运行时间线及两次会话的证据。[运行手册](运行手册.md) 说明如何查看报告、核账、暂停、恢复及迁移。运行数据单独保存在实例目录，便携包内不含书库和数据库。
+**副本实测已完成两批，实例保持暂停。** [实测记录](docs/history/实测记录.md) 给出停点、运行时间线及两次会话的证据。[运行手册](docs/history/运行手册.md) 说明如何查看报告、核账、暂停、恢复及迁移。运行数据单独保存在实例目录，便携包内不含书库和数据库。
 
-**[新会话接手实测](接手实测.md)**　0.1 时 GPT 在隔离副本完成 D054 第 11–12 行，反重力因周额度耗尽未完成。额度恢复后的独立实测见 [0.4 反重力动作](反重力动作0.4.md)。原实例保留在第 10 行。
+**[新会话接手实测](docs/history/接手实测.md)**　0.1 时 GPT 在隔离副本完成 D054 第 11–12 行，反重力因周额度耗尽未完成。额度恢复后的独立实测见 [0.4 反重力动作](docs/history/反重力动作0.4.md)。原实例保留在第 10 行。
 
 用下面两条命令查看这台电脑上的实测结果。它们只读数据库，第二条也会核对书库副本。
 
@@ -78,12 +102,12 @@ python -B -X utf8 main.py audit   --home "D:/Automation/内核实测-01"
 
 | 需要带走的内容 | 在实例中如何表达 | 对应文件 |
 |---|---|---|
-| **工作形式** | 每分钟检查一次，每次至多一个批次。持续会话能复用就复用，轮换后靠断点继续。以项目时区计日 | [automation.json](automation.json)、[translation.json](translation.json) |
-| **工作内容** | 书目范围、底本规则、术语、校勘规范、用户追加要求、正式与辅助职责、交付标准 | [translation.json](translation.json)、[本批工作单](本批工作单.md)以及原项目所指文件 |
-| **工作机制** | 唤醒、判定、领取、执行、核验、提交、交付、暂停、恢复、故障对账和下一批选择 | [生命周期与接口](生命周期与接口.md)、[状态转换表](lifecycle.json)和 [automation.json](automation.json) |
-| **这一次的记忆** | 已确认的成果、最后一次尝试、停止事实和推断、三轨进度、候选工作、证据引用 | [checkpoint.json](checkpoint.json) |
-| **本地条件** | 当前账号、实际目录、宿主入口、可写范围、工具、额度读数和会话提示 | [binding.example.json](binding.example.json)，空白模板，不含凭据 |
-| **迁移依据** | 关键业务文件、规则和工具的相对路径及取样版本 | [project-files.json](project-files.json) 和 checkpoint 的 refs |
+| **工作形式** | 每分钟检查一次，每次至多一个批次。持续会话能复用就复用，轮换后靠断点继续。以项目时区计日 | [automation.json](config/translation/automation.json)、[translation.json](config/translation/translation.json) |
+| **工作内容** | 书目范围、底本规则、术语、校勘规范、用户追加要求、正式与辅助职责、交付标准 | [translation.json](config/translation/translation.json)、[本批工作单](docs/history/本批工作单.md)以及原项目所指文件 |
+| **工作机制** | 唤醒、判定、领取、执行、核验、提交、交付、暂停、恢复、故障对账和下一批选择 | [生命周期与接口](docs/history/生命周期与接口.md)、[状态转换表](config/translation/lifecycle.json)和 [automation.json](config/translation/automation.json) |
+| **这一次的记忆** | 已确认的成果、最后一次尝试、停止事实和推断、三轨进度、候选工作、证据引用 | [checkpoint.json](config/translation/checkpoint.json) |
+| **本地条件** | 当前账号、实际目录、宿主入口、可写范围、工具、额度读数和会话提示 | [binding.example.json](config/translation/binding.example.json)，空白模板，不含凭据 |
+| **迁移依据** | 关键业务文件、规则和工具的相对路径及取样版本 | [project-files.json](config/translation/project-files.json) 和 checkpoint 的 refs |
 
 ### 什么属于通用内核
 

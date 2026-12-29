@@ -1,0 +1,18 @@
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+# Action manifests pin the exact run.py bytes. Reformatting them invalidates saved approvals.
+extend-exclude = ["extensions/actions04/*/run.py", "experiments/actions/plugins/*/run.py"]
+force-exclude = true
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "auto"
+
+[tool.ruff.lint]
+select = ["E4", "E501", "E7", "E9", "F", "N801", "N802", "N803"]
+
+[tool.pytest.ini_options]
+testpaths = ["verification"]
+python_files = ["test_*.py"]

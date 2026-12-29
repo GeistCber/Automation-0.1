@@ -1,4 +1,5 @@
 """Unittest tests run with no model, no user files and no scheduler."""
+
 import json
 import os
 import sqlite3
@@ -46,11 +47,13 @@ class KernelTests(unittest.TestCase):
     def test_stop_during_work_and_reopen(self):
         self.start()
         with closing(Memory(self.path)) as other:
+
             class Pausing(Local):
                 def execute(host, request, started):
                     self.assertEqual(engine(other).wake(self.job, NoOpen), "skip")
                     control(other, "stop")
                     return super().execute(request, started)
+
             engine(self.mem).wake(self.job, Pausing)
         with closing(Memory(self.path)) as reopened:
             self.assertEqual(current(reopened.state())["id"], "B")
@@ -66,12 +69,15 @@ class KernelTests(unittest.TestCase):
 
     def test_stop_during_binding(self):
         self.start()
+
         class Host(Local):
             def bind(host):
                 control(self.mem, "stop")
                 return super().bind()
+
             def execute(host, *_):
                 self.fail("should not dispatch")
+
         self.assertEqual(engine(self.mem).wake(self.job, Host), "wait_for_user")
         self.assertIsNone(self.mem.state()["active"])
 
@@ -112,10 +118,12 @@ engine(Memory(Path(sys.argv[1]))).wake(Inventory(),Crash)
 
     def test_invalid_answer(self):
         self.start()
+
         class Bad(Local):
             def execute(self, request, started):
                 _, proof = super().execute(request, started)
                 return 42, proof
+
         with self.assertRaises(ValueError):
             engine(self.mem).wake(self.job, Bad)
         self.assertEqual(self.mem.state()["active"]["phase"], "uncertain")
@@ -125,10 +133,12 @@ engine(Memory(Path(sys.argv[1]))).wake(Inventory(),Crash)
     def test_receipt_and_cursor_commit_together(self):
         self.start()
         original = self.mem.event
+
         def crash(s, kind, *args):
             if kind == "close_confirmed":
                 raise sqlite3.OperationalError("interrupted")
             original(s, kind, *args)
+
         with patch.object(self.mem, "event", crash), self.assertRaises(sqlite3.OperationalError):
             engine(self.mem).wake(self.job, Local)
         self.assertEqual(self.mem.state()["done"], 0)
@@ -162,16 +172,29 @@ engine(Memory(Path(sys.argv[1]))).wake(Inventory(),Crash)
         self.assertEqual(engine(self.mem).wake(self.job, NoOpen), "wait_for_quota")
 
     def test_multiple_quota_windows(self):
-        self.assertEqual(remaining({"rateLimitsByLimitId": {"codex": {
-            "primary": {"usedPercent": 21}, "secondary": {"usedPercent": 80}}}}), 20)
+        self.assertEqual(
+            remaining(
+                {
+                    "rateLimitsByLimitId": {
+                        "codex": {"primary": {"usedPercent": 21}, "secondary": {"usedPercent": 80}}
+                    }
+                }
+            ),
+            20,
+        )
         self.assertIsNone(remaining({"rateLimits": {"primary": {"usedPercent": 101}}}))
         self.assertIsNone(remaining({}))
 
     def test_wrong_source_quote_and_wrong_id(self):
         job = Review(self.path.parent)
         job.pairs = {7: {"latin": "abcde", "chinese": "一二三四五"}}
-        row = {"line": 7, "latin": "zzzzz", "chinese": "一二三四五", "verdict": "证据不足",
-               "note": "这是一段用于核对校验逻辑的离线演示文本。"}
+        row = {
+            "line": 7,
+            "latin": "zzzzz",
+            "chinese": "一二三四五",
+            "verdict": "证据不足",
+            "note": "这是一段用于核对校验逻辑的离线演示文本。",
+        }
         batch, result = {"id": "B", "lines": [7]}, {"batch": "B", "attempt": "a", "rows": [row]}
         with self.assertRaisesRegex(ValueError, "引文"):
             job.validate(batch, "a", result)
@@ -180,17 +203,31 @@ engine(Memory(Path(sys.argv[1]))).wake(Inventory(),Crash)
 
     def test_workspace_default(self):
         config = json.loads((BASE / "AutomationKernel.code-workspace").read_text(encoding="utf-8"))
+
         def run(launch):
             entry = launch["program"].replace("\u0024{workspaceFolder}", str(BASE))
-            output = subprocess.check_output([sys.executable, *launch.get("pythonArgs", []),
-                                              entry, *launch.get("args", [])],
-                                             cwd=BASE, env={**os.environ, **launch["env"]})
+            output = subprocess.check_output(
+                [sys.executable, *launch.get("pythonArgs", []), entry, *launch.get("args", [])],
+                cwd=BASE,
+                env={**os.environ, **launch["env"]},
+            )
             return json.loads(output)
-        pull, actions, current, legacy, rules = config["launch"]["configurations"]
-        offline=run(pull)
+
+        pull, exercise, actions, current, legacy, rules = config["launch"]["configurations"]
+        offline = run(pull)
         self.assertTrue(offline["重复事件合并"])
         self.assertTrue(offline["重启后未重发"])
-        self.assertEqual(offline["对账状态"],"delivered")
+        self.assertEqual(offline["对账状态"], "delivered")
+        flow = run(exercise)
+        self.assertEqual(
+            (flow["offline"], flow["delivery"], flow["after_restart"]),
+            ("offline", "mailbox", "paused"),
+        )
+        self.assertEqual([row["delta"] for row in flow["rows"]], [-2, 3])
+        self.assertEqual(
+            (flow["merge"], flow["merge_replay"], flow["successor"]),
+            ("merged", "duplicate", "wait"),
+        )
         result = run(actions)
         self.assertEqual(result["结果"], "accepted")
         self.assertEqual(result["audit"]["issued"], 4)

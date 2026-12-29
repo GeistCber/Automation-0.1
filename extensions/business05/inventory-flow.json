@@ -1,0 +1,20 @@
+{
+  "id": "inventory-reconciliation",
+  "version": 1,
+  "start": "prepare",
+  "states": {
+    "prepare": {"label":"冻结账面数量和实点数量","action":"inventory.prepare"},
+    "model": {"label":"逐项计算盘点差异","action":"inventory.reconcile"},
+    "verify": {"label":"独立复算并核对货号","action":"inventory.verify"},
+    "human": {"label":"人工决定是否接受盘点报告","action":"human.review"},
+    "accepted": {"label":"接受盘点报告","final":true},
+    "rejected": {"label":"退回复点","final":true}
+  },
+  "edges": [
+    {"id":"send","from":"prepare","on":"prepared","to":"model"},
+    {"id":"receive","from":"model","on":"reviewed","to":"verify"},
+    {"id":"present","from":"verify","on":"verified","to":"human"},
+    {"id":"approve","from":"human","on":"decided","if":{"decision":"approve"},"to":"accepted"},
+    {"id":"reject","from":"human","on":"decided","if":{"decision":"reject"},"to":"rejected"}
+  ]
+}
