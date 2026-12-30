@@ -24,6 +24,12 @@ def enqueue(queue, key, trigger, payload, definition, due):
                     payload[field] = original[field]
         else:
             adapter = adapter_for(definition["business"])
+            if "same_session" in definition:
+                catalog = adapter.catalog
+                require(
+                    catalog.approved.get(catalog.default) == definition["same_session"],
+                    "连续计划与当前选版不符，不可新建任务",
+                )
             pin = packages.bind(adapter, rules_for(definition))
             if pin:
                 payload["package05"] = pin

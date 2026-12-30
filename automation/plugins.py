@@ -141,6 +141,20 @@ class _Adapter:
     def __getattr__(self, name):
         return getattr(self._impl, name)
 
+    def sequence_adapter(self, checksum: str):
+        """Read the designated contract without selecting or retaining a new default."""
+        versions = [v for v, pin in self.catalog.approved.items() if pin == checksum]
+        require(len(versions) == 1, "连续计划须指定已选用或保留的扩展摘要")
+        version = versions[0]
+        try:
+            with ExitStack() as previews:
+                record = {"approved": {version: checksum}}
+                job = _base(self._business, record, previews)
+                _compatible(self._base, job)
+                return job.factory(*self._readers)
+        except (OSError, KeyError, ValueError, TypeError) as exc:
+            raise packages.Unavailable("连续计划的冻结扩展不可用，保留原单待核") from exc
+
     def use_package(self, manifest):
         version = manifest["version"]
         expected = digest(manifest)

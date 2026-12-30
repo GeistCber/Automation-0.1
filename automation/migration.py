@@ -40,9 +40,12 @@ def _pending(home, queue, event):
     return row
 
 
-def _original(home, queue, row, business):
+def _original(home, queue, row, business, *, changing_release=False):
     p = row["payload"]
     definition = plan.queued_definition(home, p)
+    if "same_session" in definition:
+        require(not changing_release, "连续计划已锁定扩展，换版须另建定义")
+        require(p["package05"]["digest"] == definition["same_session"], "冻结扩展不符")
     fields = {"kind", "name", "plan", "host", "thread", "instruction", "package05"}
     if "sequence" in definition:
         fields.update(("routes", "stage"))
@@ -114,7 +117,7 @@ def migrate(
         payload = row["payload"]
         old = payload["package05"]
         require(old["digest"] == from_digest and version != old["version"], "来源已变或版本重复")
-        rules, graph = _original(home, queue, row, business)
+        rules, graph = _original(home, queue, row, business, changing_release=True)
         record = catalog.records().get(business)
         require(record and record["default"] == version and version, "目标版本尚未启用")
         new = {**old, "version": version, "digest": expected}

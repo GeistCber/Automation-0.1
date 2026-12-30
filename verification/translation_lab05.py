@@ -102,7 +102,7 @@ class Lab:
         return plan
 
 
-def _guard(home):
+def _guard(home, *, synthetic_review=False):
     # safe_home normally resolves fixed, excluded locations just to compare their names.
     # Do not even stat them. Only our real, link-free cwd can ever reach its allow path.
     from jobs import review03
@@ -122,6 +122,23 @@ def _guard(home):
         return Excluded(Path(value))
 
     def audit(event, args):
+        if event == "subprocess.Popen" and synthetic_review:
+            from hashlib import sha256
+
+            script = ROOT / "extensions/actions04/human.review/run.py"
+            program = [sys.executable, "-I", "-S", "-B", "-X", "utf8", str(script)]
+            expected = subprocess.list2cmdline(program) if os.name == "nt" else program
+            require(
+                ROOT == home.parent / "code"
+                and home.parent.name.startswith("project05-")
+                and args[0] in (None, sys.executable)
+                and args[1] == expected
+                and Path(args[2]).parent == home.parent
+                and sha256(ordinary(script).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+                == "d321f96688023a4247559b8caa78e0131743a3783c32db6a2c79a8556fcc2b7e",
+                "模拟决定仅能调用临时安装中已核对的复核动作",
+            )
+            return
         if event in ("socket.connect", "subprocess.Popen", "os.system", "os.startfile"):
             raise PermissionError("只允许离线验证")
         if event == "sqlite3.connect":

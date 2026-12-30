@@ -40,7 +40,17 @@ STAGE_INPUTS = {
 }
 
 
+# One reviewed scheduling implementation. Existing plans keep their original contracts.
+CONTINUATIONS = {
+    "pull05/bridge.py": "258880143dac696e85a6a017493ffd8388f88ce2b2c086a4b515cb199419a3c4",
+    "pull05/broker.py": "614d9025d7b6e6986bba0ef2e3ead8d0287ddc6f16d17494354f853b600489ff",
+    "pull05/plan.py": "ef0111db7d96d8d6ea78dacf8213c2b2de7b06c3b6e790dfa73109b14fcd7f78",
+    "pull05/queued_flow.py": "1dd4e17539e5b58b2b55a7d3b150162cddc52540d3991997931eb3b44145f5d7",
+    "pull05/relay.py": "9d96ef1c51c2058bb8220c3af1989c0b71736c16d2191a4018276c1f7a1d0cb8",
+}
+
+
 def installed_code(code):
     if digest(code) == ORIGINAL_CODE:
-        return {**code, **ADMISSION, **SCHEDULER_READS, **STAGE_INPUTS}
+        return {**code, **ADMISSION, **SCHEDULER_READS, **STAGE_INPUTS, **CONTINUATIONS}
     return code

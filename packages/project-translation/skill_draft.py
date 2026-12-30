@@ -1,4 +1,4 @@
-"""Build an uninstalled, reviewable single-batch release from the frozen source package."""
+"""Build an uninstalled, reviewable release from the frozen single-batch package."""
 
 import argparse
 from hashlib import sha256
@@ -16,7 +16,16 @@ BASE = Path(__file__).absolute().parent
 ORIGINAL = "14e55c7e96d31b5f4c3f84bf9dd3256dd994165eca4ab4f109219536887d7738"
 
 
-def create(version, dest, *, skill_id=None, skill_version=None, source=None, expected=None):
+def create(
+    version,
+    dest,
+    *,
+    skill_id=None,
+    skill_version=None,
+    source=None,
+    expected=None,
+    same_session=False,
+):
     """Copy only approved bytes into a new draft. No selection, grant or host access."""
     check_field(VERSION, version, "扩展版本")
     require(version != "1.0.0", "不得覆盖原版本")
@@ -34,15 +43,22 @@ def create(version, dest, *, skill_id=None, skill_version=None, source=None, exp
     with TemporaryDirectory(dir=dest.parent) as tmp:
         folder = Path(tmp) / "draft"
         folder.mkdir()
+        plugin = "series_plugin.py" if same_session else "skill_plugin.py"
         for old, checksum in manifest["code"].items():
             name = old.split("/", 3)[3]
-            entry = BASE / "skill_plugin.py" if name == "plugin.py" else original / name
+            entry = BASE / plugin if name == "plugin.py" else original / name
             check_path(entry)
             raw = entry.read_bytes()
             actual = sha256(raw.replace(b"\r\n", b"\n")).hexdigest()
             require(name == "plugin.py" or checksum == actual, "原始文件已变")
             (folder / name).write_bytes(raw)
             code[prefix + name] = actual
+        if same_session:
+            entry = BASE / "skill_plugin.py"
+            check_path(entry)
+            raw = entry.read_bytes()
+            (folder / entry.name).write_bytes(raw)
+            code[prefix + entry.name] = sha256(raw.replace(b"\r\n", b"\n")).hexdigest()
         if any(x is not None for x in (source, skill_id, skill_version, expected)):
             check_field(IDENTIFIER, skill_id, "Skill 标识")
             check_field(VERSION, skill_version, "Skill 版本")
@@ -73,6 +89,7 @@ def main():
     parser.add_argument("--skill-version")
     parser.add_argument("--source", type=Path)
     parser.add_argument("--expected")
+    parser.add_argument("--same-session", action="store_true")
     print(create(**vars(parser.parse_args())))
 
 

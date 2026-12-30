@@ -101,6 +101,22 @@ def create(
     event = event or uid()
     if schedule_attempt is not None:
         require(definition and re.fullmatch("[0-9a-f]{32}", schedule_attempt), "需要有效调度尝试")
+    if definition and "same_session" in definition:
+        from pull05.relay import _predecessor
+        from pull05.scheduler import Scheduler
+
+        require(schedule_attempt and predecessor is None, "连续计划仅接受调度库内的前序")
+        with Scheduler(home) as queue:
+            row = queue.get(event)
+            p = row["payload"]
+            require(
+                row["attempt"] == schedule_attempt
+                and row["state"] == "uncertain"
+                and not row["hold"]
+                and (host, thread, instruction) == (p["host"], p["thread"], p["instruction"]),
+                "连续计划未获本次投递授权",
+            )
+            predecessor = _predecessor(home, queue, row, definition)
     path = dbpath(home, event)
 
     def check_existing():
@@ -272,12 +288,15 @@ class Broker:
             return
         scope = self.seed["definition05"]["name"]
         row = self.sql.execute(
-            """SELECT state FROM schedule.slots JOIN schedule.wake_events USING(event)
+            """SELECT state,payload,trigger FROM schedule.slots
+            JOIN schedule.wake_events USING(event)
             WHERE event=? AND scope=? AND attempt=? AND local=1
             AND NOT EXISTS (SELECT 1 FROM schedule.holds WHERE scope=?)""",
             (m["event"], scope, attempt, scope),
         ).fetchone()
         require(row and row[0] in ("uncertain", "delivered"), "调度已暂停、已结束或需对账")
+        if "same_session" in self.seed["definition05"]:
+            self._check_session(m, json.loads(row[1]), row[2])
         if self.seed.get("predecessor") and self.seed["definition05"].get("sequence"):
             parent = self.seed["predecessor"]
             slot = self.sql.execute(
@@ -302,6 +321,33 @@ class Broker:
             )
         else:
             require(row[0] == "delivered", "先通过 relay 完成调度投递和对账")
+
+    def _check_session(self, m, envelope, trigger):
+        """Validate the attached queue under the same lock as the lease or decision."""
+        from pull05.plan import check_result, check_session, stage_for
+
+        d = self.seed["definition05"]
+        parent = self.seed.get("predecessor")
+        payload = envelope["data"]
+        check_session(d, payload, stage_for(d, parent), m["thread"])
+        require(
+            envelope["target"] == m["thread"]
+            and envelope["scope"] == d["name"]
+            and envelope["parent"] == (parent or {}).get("event")
+            and payload["host"] == m["host"]
+            and payload["package05"] == self.seed["package05"]
+            and trigger in d["events"]
+            and (trigger == "result") == bool(parent),
+            "工作单与冻结批次不符",
+        )
+        if parent:
+            prior = self.sql.execute(
+                """SELECT request,attempt FROM schedule.decisions
+                JOIN schedule.wake_events USING(event) WHERE event=? AND state='delivered'""",
+                (parent["event"],),
+            ).fetchone()
+            require(prior, "前序决定缺失")
+            check_result(json.loads(prior[0]), payload, prior[1])
 
     def close(self):
         self.rt.close()

@@ -1,6 +1,8 @@
-# 单批译校扩展 project-translation
+# 独立译校扩展 project-translation
 
 本包在 Automation 0.5 的独立安装中处理一个明确授权的批次，离线终点是**收存候选，等待核验**。不附书稿、私有提示词、会话绑定或真实 Skill。默认启动不安装本包，旧业务 `edition` 和历史任务继续用原绑定。
+
+1.0.0 保留单批入口。需要在同一个已绑定会话中依次处理多个批次时，另用[连续多批草稿和计划](#同一会话连续多批)。每批仍单独授权、确认、核验、审批和合入。
 
 ## 离线复核
 
@@ -149,3 +151,46 @@ python -B -S -X utf8 -m verification.translation_skills05 --sample $sampleCopy
 ```
 
 [合成测试](../../verification/test_translation_skills05.py)只使用临时安装和占位文本。其中一项以合成会话记录验证加载凭据、拒绝和重开，止于待人工复核。第二条命令只读上文指定的脱敏副本，分别比较排队旧单、已确认旧单、选用 Skill 的新单及纯提示词新版。每张单只领取一次并重开确认，不给历史候选补写 Skill 经历。缺少合格副本时只运行第一条。
+
+## 同一会话连续多批
+
+从工程副本根目录运行。第一条输出两个独立的合成实验结果，第二条还覆盖拒绝和故障。无需宿主、账号、书稿或外部服务。
+
+```powershell
+python -B -S -X utf8 -m verification.translation_series05
+python -B -S -X utf8 -m unittest -v verification.test_translation_series05
+```
+
+[验证器](../../verification/translation_series05.py)用独立安装、真实调度库和合成会话记录，分别在 Codex 和反重力协议下各跑三批。每条链只登记一个会话。合成候选、模拟审批和副本台账都随临时目录清理。只允许对这些夹具模拟决定。真实稿件仍须由用户单独复核、批准。
+
+### 显式选择
+
+在隔离安装外指定一个尚不存在的 `$draft`。从已核对的 1.0.0 制作独立草稿。
+
+```powershell
+python -B -S -X utf8 -m packages.project-translation.skill_draft --same-session --version 1.2.0 --dest $draft
+python -B -S -X utf8 -m automation rules inspect --source $draft
+```
+
+1.2.0 仅为示例。按[版本操作](#修改提示词与沿用旧单)核对摘要、安装、选版。草稿复用原材料解析、校验器、流程和[可选阶段入口](skill_plugin.py)。[连续入口](series_plugin.py)为每批增加独立目录和前文核对。无 Skill 时仍用纯提示词。选择带 Skill 的版本仍需逐事件授权，不能把首批许可传给后继。
+
+用 [definition.json](definition.json) 的字段构造新计划。完整可执行示例见验证器的 `Series`。保留原有预算和流程，按下表设置。
+
+| 字段 | 要求 |
+| --- | --- |
+| `same_session` | 填入核对过的连续扩展清单完整摘要。只对这份定义生效。新根任务要求当前选版匹配。 |
+| `native`、`events` | 显式设置 `true` 和 `["manual", "result"]`。首批用人工事件，后继由前序结果驱动。 |
+| `allowed_hosts` | 只列一个宿主。它在本机仅可有一个已登记测试会话，绑定到本副本工作区。 |
+| `sequence` | 至少两项。每项含相同的 `host` 及该批独立的 `scope`，同一章节按段号连续，不得交错或重叠。 |
+| `scope` | 与首批完全一致。每批仍为单项列表，含批次标识 `batch` 和该批 `batch.json` 原字节 `sha256`。 |
+
+未选用连续契约的旧版仍拒绝这类计划。原 `edition` 仍要求两批、两名不同宿主。停用或回退默认版只影响新根事件。已经排队的连续任务沿用原定义、流程和执行包，不能通过单张根事件换版来更换整条链。
+
+### 材料与恢复
+
+1. 每批在工作区的 `batches/<批次标识>/` 独立保存 `batch.json`、`work.md` 和材料子目录。各批书稿的章节前文均从**首批开始前**的同一断点取值，底本游标指向该批起页。无需预填待译段落。候选只能在本批建单和确认之后放入本批目录。保留前批原件供审计。
+2. 每次在投递前，用登记上下文中的 `adapter, definition, parent = relay.sequence_inputs(home, event)` 取得本批冻结版本及已核验前序。调用 `adapter.reading_for(home, definition, parent)`，把返回的每组原始字节放入本批 `reading/<名称>.txt`。已有附件须逐字节核对。验证器演示了这一步。正式接口只读材料，不自动写附件。未准备好时保留当前事件。
+3. 后继在内存中从断点补入已合入的段落，核对书稿来源、早期完整前文摘要、紧邻前批的候选和有序段落摘要。确认时核对 `last_effect` 等于前批合入回执、`previous_executor` 为原宿主。以本批 `work` 中的 `attachments` 和 `candidate` 相对路径为准。材料或回执不符时停止核对，不覆盖前批文件。
+4. 收存候选后仍须独立核验原窗、完成明确审批、合入副本台账。仅在合入后，`relay.finish` 才能生成定义内唯一的下一批。驳回后停止，末批无后继。重开时从首事件查看 `bridge.trace`，按已有事件继续。已合入但未排后继时可对原事件重试结案，重复结案返回同一后继。不得另建根单、改派或代为批准。
+
+验证范围限于离线协议与隔离台账。未写回正式书稿或推进正式游标，未验证真实原窗、实际加载 Skill 或译文质量。

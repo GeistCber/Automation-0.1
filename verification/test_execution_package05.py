@@ -227,6 +227,7 @@ class ExecutionPackageTests(TestCase):
                 "pull05/scheduler.py",
                 "pull05/skills.py",
                 "pull05/relay.py",
+                "pull05/queued_flow.py",
             ):
                 path = root / name
                 with self.subTest(dependency=name):

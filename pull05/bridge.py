@@ -315,27 +315,70 @@ def pump(home, host, thread, *, remaining=None, expected=None, **binding):
     return take(home, event, host, thread, **binding)
 
 
+def _chain_row(home, queue, first, event, parents):
+    """Follow only the named root's next hop, including after a process restart."""
+    row = queue.get(event)
+    p = row["payload"]
+    root = queue.get(first) if parents else row
+    origin = root["payload"]
+    require(
+        event not in parents
+        and root["parent"] is None
+        and row["parent"] == (parents[-1] if parents else None)
+        and p.get("kind") == "pull"
+        and p["plan"] == origin["plan"],
+        "工作单不属于本次授权流程",
+    )
+    # Inspect the frozen record without choosing a default or loading an extension
+    # just to display an unmaterialized order. Legacy chains retain their two-hop cap.
+    index = len(parents)
+    d = plan.frozen_definition(home, origin) if "routes" in origin or "stage" in origin else {}
+    if "same_session" not in d:
+        require(index < 2, "检测到意外的后继事件")
+        return row
+    plan.check_session(d, p, index, origin["thread"])
+    more = index + 1 < len(d["sequence"])
+    decision = row["decision"]
+    require(
+        p["thread"] == row["target"]
+        and p["name"] == row["scope"]
+        and p.get("package05") == origin.get("package05")
+        and p.get("flow_hash") == origin.get("flow_hash")
+        and (
+            not decision
+            or (
+                row["state"] == "delivered"
+                and decision["outcome"] in ("accepted", "stop")
+                and bool(row["child"]) == (more and decision["outcome"] == "accepted")
+            )
+        ),
+        "连续批次、绑定或路由不符",
+    )
+    if parents:
+        prior = queue.get(parents[-1])
+        require(
+            row["trigger"] == "result" and prior["child"] == event,
+            "前序决定与后继不符",
+        )
+        plan.check_result(prior["decision"], p, prior["attempt"])
+    return row
+
+
 def supervise(home, first, *, seconds, remaining=None):
     """Advance one already-bound chain; never create or select a desktop or infer approval."""
     require(0 < seconds <= 3600, "限定本次观察时长")
     end = time.monotonic() + seconds
     event = first
+    parents = []
     while True:
         with Scheduler(home) as q:
-            original = q.get(first)
-            row = q.get(event)
+            row = _chain_row(home, q, first, event, parents)
             p = row["payload"]
-            require(
-                not original["parent"]
-                and (event == first or row["parent"] == first)
-                and p.get("kind") == "pull"
-                and original["payload"]["plan"] == p["plan"],
-                "工作单不属于本次授权流程",
-            )
             if row["hold"]:
                 return {"event": event, "status": "held"}
             if row["decision"]:
                 if row["child"]:
+                    parents.append(event)
                     event = row["child"]
                     continue
                 return {
@@ -358,6 +401,7 @@ def supervise(home, first, *, seconds, remaining=None):
                     closed = close_batch(home, event, m["candidate"])
                     if not closed["next"]:
                         return closed
+                    parents.append(event)
                     event = closed["next"]
                     continue
                 needs_delivery = m["phase"] == "ready" and not m.get("native_link")
@@ -392,16 +436,12 @@ def trace(home, first):
     from pull05.ownership import result
 
     chain = []
+    parents = []
     event = first
     with Scheduler(home) as q:
         while event:
-            require(len(chain) < 2, "检测到意外的后继事件")
-            row = q.get(event)
+            row = _chain_row(home, q, first, event, parents)
             p = row["payload"]
-            require(
-                row["parent"] == (first if chain else None) and p.get("kind") == "pull",
-                "不是本次流程的工作单",
-            )
             out = {
                 "event": event[:12],
                 "trigger": row["trigger"],
@@ -453,6 +493,7 @@ def trace(home, first):
                 require(ver, "定义记录不存在")
                 out.update(version=ver[0], phase="not_materialized", claims=0)
             chain.append(out)
+            parents.append(event)
             event = row["child"]
     return {"chain": chain}
 

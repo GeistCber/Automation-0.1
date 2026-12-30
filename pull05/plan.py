@@ -28,13 +28,24 @@ EVENTS = {"timer", "manual", "external", "result"}
 
 
 def check(d):
+    _checked_adapter(d)
+    return d
+
+
+def _checked_adapter(d):
     from pull05.broker import policy
 
     cap = policy()
     require(
         type(d) is dict
         and set(d)
-        in (FIELDS, FIELDS | {"local_modes"}, FIELDS | {"sequence", "native"}, FIELDS | {"native"})
+        in (
+            FIELDS,
+            FIELDS | {"local_modes"},
+            FIELDS | {"sequence", "native"},
+            FIELDS | {"native"},
+            FIELDS | {"sequence", "native", "same_session"},
+        )
         and valid(d["name"])
         and type(d["version"]) is int
         and d["version"] > 0
@@ -74,19 +85,22 @@ def check(d):
     require(type(d["reserve_percent"]) is int and 0 <= d["reserve_percent"] <= 100, "预留额度无效")
     scope = d["scope"]
     require(type(scope) is list and 0 < len(scope) <= lim["max_rows"], "工作范围超出批量")
-    adapter = adapter_for(d["business"])
+    adapter = _contract(d)
     adapter.check_scope(scope)
     if "native" in d:
         require(
             d["native"] is True and "local-count" not in d["allowed_hosts"], "需要显式原生会话证据"
         )
-    check_sequence = getattr(adapter, "check_sequence", None)
+    same = "same_session" in d
+    check_sequence = getattr(adapter, "check_same_session" if same else "check_sequence", None)
     require(bool(check_sequence) == ("sequence" in d), "有序批次与业务契约不匹配")
     if "sequence" in d:
         steps = d["sequence"]
         require(
-            type(steps) is list and len(steps) == 2 and "result" in d["events"],
-            "需要两批及前序触发授权",
+            type(steps) is list
+            and (len(steps) >= 2 if same else len(steps) == 2)
+            and "result" in d["events"],
+            "需要连续多批及前序触发授权" if same else "需要两批及前序触发授权",
         )
         for item in steps:
             require(
@@ -94,14 +108,22 @@ def check(d):
                 and set(item) == {"host", "scope"}
                 and item["host"] in d["allowed_hosts"]
                 and type(item["scope"]) is list
-                and len(item["scope"]) <= lim["max_rows"],
+                and 0 < len(item["scope"]) <= lim["max_rows"],
                 "执行步骤未获授权",
             )
             adapter.check_scope(item["scope"])
-        require(
-            steps[0]["host"] != steps[1]["host"] and steps[0]["scope"] == scope,
-            "首批范围不符或缺少独立接续者",
-        )
+        if same:
+            require(
+                len(d["allowed_hosts"]) == 1
+                and steps[0]["scope"] == scope
+                and len({digest(s["scope"]) for s in steps}) == len(steps),
+                "同端计划须单一宿主、首批范围一致且不得重复批次",
+            )
+        else:
+            require(
+                steps[0]["host"] != steps[1]["host"] and steps[0]["scope"] == scope,
+                "首批范围不符或缺少独立接续者",
+            )
         check_sequence(steps)
     require(
         type(d["terms"]) is list
@@ -110,7 +132,16 @@ def check(d):
         "术语清单无效",
     )
     require(d["flow"] is None or type(d["flow"]) is dict, "流程必须是内嵌图或 null")
-    return d
+    return adapter
+
+
+def _contract(d):
+    adapter = adapter_for(d["business"])
+    if "same_session" in d:
+        resolve = getattr(adapter, "sequence_adapter", None)
+        require(callable(resolve) and type(d["same_session"]) is str, "缺少同端接续契约")
+        return resolve(d["same_session"])
+    return adapter
 
 
 def read_definition(path):
@@ -129,17 +160,58 @@ def graph_for(d):
 
 
 def minimum_bytes(d, seed, host, instruction):
-    check(d)
+    adapter = _checked_adapter(d)
     require(host in d["allowed_hosts"], "该定义未授权此执行者")
     allowed = d["scope"]
     if d.get("sequence"):
-        step = d["sequence"][int(bool(seed.get("predecessor")))]
+        step = d["sequence"][stage_for(d, seed.get("predecessor"))]
         require(step["host"] == host, "执行者与定义步骤不符")
         allowed = step["scope"]
-    require(
-        adapter_for(d["business"]).authorized_scope(seed) == allowed, "材料与已授权的批次范围不一致"
-    )
+    require(adapter.authorized_scope(seed) == allowed, "材料与已授权的批次范围不一致")
     return len(encode([seed["fixed"], d["terms"], instruction, seed.get("issues", [])]).encode())
+
+
+def stage_for(d, predecessor) -> int:
+    """Legacy chains have exactly one successor. New chains carry an audited ordinal."""
+    if predecessor is None:
+        return 0
+    if "same_session" not in d:
+        return 1
+    index = predecessor.get("stage")
+    require(type(index) is int and 0 <= index < len(d["sequence"]) - 1, "前序批次越界")
+    return index + 1
+
+
+def check_session(d, payload, index, thread):
+    """Recheck the immutable route and ordinal independently of current defaults."""
+    steps = d["sequence"]
+    require(
+        d["native"] is True
+        and 0 <= index < len(steps)
+        and payload.get("kind") == "pull"
+        and payload.get("name") == d["name"]
+        and payload.get("plan") == digest(d)
+        and type(payload.get("stage")) is int
+        and payload["stage"] == index
+        and payload.get("host") == steps[index]["host"] == steps[0]["host"]
+        and payload.get("thread") == thread
+        and payload.get("routes") == [thread] * len(steps)
+        and payload.get("package05", {}).get("digest") == d["same_session"],
+        "连续批次、绑定或路由不符",
+    )
+
+
+def check_result(decision, payload, attempt):
+    """A matching receipt alone never grants permission to deliver a successor."""
+    require(
+        decision
+        and decision["attempt"] == attempt
+        and decision["outcome"] == "accepted"
+        and decision["next_target"] == payload["thread"]
+        and decision["evidence"] == payload.get("receipt")
+        and encode(decision["payload"]) == encode(payload),
+        "前序决定与后继不符",
+    )
 
 
 def validate_seed(d, seed, host, instruction):
@@ -212,13 +284,8 @@ def options(d):
     return dict(business=d["business"], rules=rules_for(d), definition=d, flow=graph_for(d))
 
 
-def queued_definition(home, payload):
-    """Only package-bound events can resolve an older installed definition by digest."""
-    from jobs.registry import JOBS
-    from pull05.packages import Unavailable
-
-    if "package05" not in payload:
-        return active(home, payload["name"])
+def frozen_definition(home, payload) -> dict:
+    """Look up the exact recorded definition without activating any extension."""
     with closing(_db(home)) as db:
         row = db.execute(
             "SELECT body FROM plans WHERE name=? AND hash=?", (payload["name"], payload["plan"])
@@ -226,6 +293,17 @@ def queued_definition(home, payload):
     require(row, "原定义缺失，保留排队工作单待核")
     d = json.loads(row[0])
     require(digest(d) == payload["plan"] and d["name"] == payload["name"], "原定义摘要不符")
+    return d
+
+
+def queued_definition(home, payload):
+    """Only package-bound events can resolve an older installed definition by digest."""
+    from jobs.registry import JOBS
+    from pull05.packages import Unavailable
+
+    if "package05" not in payload:
+        return active(home, payload["name"])
+    d = frozen_definition(home, payload)
     # A partially damaged standalone installation may have no usable interface at all.
     # Keep the pending order on hold even when there is no sibling to supply its schema.
     if d["business"] not in JOBS:
@@ -290,7 +368,10 @@ def routes(home, d):
             require(len(rows) == 1, "每个执行者须登记唯一的测试会话")
             check_binding(home, step["host"], rows[0][0])
             out.append(rows[0][0])
-    require(len(set(out)) == len(out), "不同宿主不可复用同一会话标识")
+    if "same_session" in d:
+        require(len(set(out)) == 1, "同端连续计划不可更换会话")
+    else:
+        require(len(set(out)) == len(out), "不同宿主不可复用同一会话标识")
     return out
 
 

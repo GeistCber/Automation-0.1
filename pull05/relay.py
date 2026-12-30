@@ -13,7 +13,16 @@ from pull05.packages import Unavailable
 from pull05 import queued_flow
 from pull05.broker import Broker, create, dbpath
 from pull05.events import Inbox
-from pull05.plan import active, check_binding, options, preflight, queued_definition, routes
+from pull05.plan import (
+    active,
+    check_binding,
+    check_result,
+    options,
+    preflight,
+    queued_definition,
+    routes,
+    stage_for,
+)
 from pull05.scheduler import Scheduler
 
 
@@ -31,13 +40,35 @@ def schedule(home, key, name, host, thread, trigger, *, due=None, instruction=""
         "instruction": instruction,
     }
     if "sequence" in d:
+        targets = routes(home, d)
         require(
-            host == d["sequence"][0]["host"] and thread == routes(home, d)[0],
+            host == d["sequence"][0]["host"] and thread == targets[0],
             "禁止跳过前序或换绑队列",
         )
-        payload.update(routes=routes(home, d), stage=0)
+        payload.update(routes=targets, stage=0)
     with Scheduler(home) as q:
         return queued_flow.enqueue(q, key, trigger, payload, d, due)
+
+
+def _stage(home, row, d):
+    p = row["payload"]
+    idx = p.get("stage")
+    require(
+        type(idx) is int
+        and 0 <= idx < len(d["sequence"])
+        and (idx == 0) == (row["parent"] is None)
+        and (idx == 0) == (row["trigger"] != "result")
+        and p.get("kind") == "pull"
+        and p["name"] == d["name"] == row["scope"]
+        and p["plan"] == digest(d)
+        and p.get("routes") == routes(home, d)
+        and p["host"] == d["sequence"][idx]["host"]
+        and p["thread"] == p["routes"][idx] == row["target"],
+        "批次或路由变化",
+    )
+    if "same_session" in d:
+        require(p.get("package05", {}).get("digest") == d["same_session"], "连续计划扩展不符")
+    return idx
 
 
 def _predecessor(home, q, row, d):
@@ -45,43 +76,45 @@ def _predecessor(home, q, row, d):
         require(row["parent"] is None, "无后继授权")
         return None
     p = row["payload"]
-    idx = int(row["parent"] is not None)
-    require(
-        p.get("stage") == idx
-        and p.get("routes") == routes(home, d)
-        and p["host"] == d["sequence"][idx]["host"]
-        and p["thread"] == p["routes"][idx],
-        "批次或路由变化",
-    )
+    idx = _stage(home, row, d)
     if idx == 0:
-        require(row["trigger"] != "result", "首批不得伪造前序结果")
         return None
     from pull05.ownership import result
 
     prior = q.get(row["parent"])
     require(
-        row["trigger"] == "result"
+        _stage(home, prior, d) == idx - 1
         and prior["child"] == row["event"]
-        and prior["parent"] is None
-        and prior["payload"]["plan"] == p["plan"]
-        and prior["payload"]["routes"] == p["routes"]
-        and prior["decision"]["outcome"] == "accepted",
+        and prior["state"] == "delivered"
+        and prior["payload"].get("package05") == p.get("package05")
+        and prior["payload"].get("flow_hash") == p.get("flow_hash"),
         "没有同一流程的批准记录",
     )
+    decision = prior["decision"]
+    check_result(decision, p, prior["attempt"])
     with closing(Broker(home, row["parent"])) as b:
         b.audit()
         m = b.meta()
         stored = result(b)
         require(
-            m["host"] == d["sequence"][0]["host"]
-            and m["thread"] == p["routes"][0]
+            m["host"] == d["sequence"][idx - 1]["host"]
+            and m["thread"] == p["routes"][idx - 1]
+            and m["schedule_attempt"] == prior["attempt"]
+            and digest(b.seed["definition05"]) == p["plan"]
+            and (b.seed.get("predecessor") or {}).get("event") == prior["parent"]
+            and stage_for(d, b.seed.get("predecessor")) == idx - 1
             and not b.blocked()
             and m["phase"] == "closed"
-            and stored["receipt"] == p["receipt"] == prior["decision"]["evidence"]
+            and stored["receipt"] == p["receipt"] == decision["evidence"]
             and b.rt.state()["facts"]["decision"] == "approve",
             "前序回执不匹配",
         )
-        prior_content = b.adapter.handoff_result(stored["answer"])
+        if "same_session" in d:
+            require(b.seed["package05"] == p["package05"], "前序执行版本不符")
+            prior_content = b.adapter.handoff_for(b.seed, stored["answer"])
+            prior_content = dict(prior_content, stage=idx - 1)
+        else:
+            prior_content = b.adapter.handoff_result(stored["answer"])
         return {
             **prior_content,
             "event": m["event"],
@@ -89,6 +122,29 @@ def _predecessor(home, q, row, d):
             "candidate": m["candidate"],
             "receipt": stored["receipt"],
         }
+
+
+def sequence_inputs(home: Path, event: str):
+    """Resolve one pending batch for read-only preparation, without reserving or sending it."""
+    from jobs.registry import adapter_for
+    from pull05 import packages
+    from pull05.plan import rules_for
+
+    with Scheduler(home) as queue:
+        row = queue.get(event)
+        p = row["payload"]
+        d = queued_definition(home, p)
+        require(
+            "same_session" in d
+            and not row["hold"]
+            and row["state"] in ("pending", "uncertain")
+            and row["trigger"] in d["events"],
+            "仅可准备已排队且未暂停的连续批次",
+        )
+        parent = _predecessor(home, queue, row, d)
+        adapter = adapter_for(d["business"])
+        packages.bind(adapter, rules_for(d), p["package05"])
+        return adapter, d, parent
 
 
 def _receipt(home, row):
@@ -183,7 +239,9 @@ def _deliver(home, event, remaining, q, row):
     require(digest(d) == p["plan"], "排队后定义已变化，需人工核对，不能套用新权限")
     preflight(d, p["host"], row["trigger"], remaining)
     check_binding(home, p["host"], p["thread"])
-    parent = _predecessor(home, q, row, d)
+    # The new contract resolves its own parent at the creation boundary, including
+    # when the caller enters through the Python API instead of this mailbox.
+    parent = None if "same_session" in d else _predecessor(home, q, row, d)
     with Inbox(home / "inbox05.sqlite3") as box, box.atomic():
         current = q.get(event)
         require(
@@ -235,18 +293,32 @@ def finish(home, event, next_target=None):
         d = b.seed["definition05"]
         if d.get("sequence"):
             require(next_target is None, "连续任务的后继只能按定义生成")
-            if row["parent"]:
+            if "same_session" not in d and row["parent"]:
+                # A historical terminal receipt requires no new dispatch authorization.
                 return q._finish(event, row["attempt"], "accepted", receipt)
+            if "same_session" in d and not row["decision"]:
+                b.check_schedule(m)
             p = row["payload"]
+            idx = _stage(home, row, d)
+            parent = b.seed.get("predecessor")
             require(
-                p["routes"] == routes(home, d) and digest(queued_definition(home, p)) == digest(d),
+                stage_for(d, parent) == idx
+                and (parent or {}).get("event") == row["parent"]
+                and (m["host"], m["thread"]) == (p["host"], p["thread"])
+                and ("same_session" not in d or p["package05"] == b.seed["package05"]),
+                "执行批次或目标与排队授权不符",
+            )
+            if idx + 1 == len(d["sequence"]):
+                return q._finish(event, row["attempt"], "accepted", receipt)
+            require(
+                digest(queued_definition(home, p)) == digest(d),
                 "后继路由或定义变化，暂停对账",
             )
             payload = {
                 **p,
-                "stage": 1,
-                "host": d["sequence"][1]["host"],
-                "thread": p["routes"][1],
+                "stage": idx + 1,
+                "host": d["sequence"][idx + 1]["host"],
+                "thread": p["routes"][idx + 1],
                 "instruction": "",
                 "receipt": receipt,
             }
