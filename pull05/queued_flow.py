@@ -12,7 +12,7 @@ from pull05.scheduler import Scheduler
 
 def enqueue(queue, key, trigger, payload, definition, due):
     """Commit the event and its default graph together. Replays keep the original key body."""
-    from pull05.plan import rules_for
+    from pull05.plan import rules_for, sequence_pin
 
     with queue.box.atomic():
         graph = None
@@ -24,10 +24,10 @@ def enqueue(queue, key, trigger, payload, definition, due):
                     payload[field] = original[field]
         else:
             adapter = adapter_for(definition["business"])
-            if "same_session" in definition:
+            if sequence_pin(definition):
                 catalog = adapter.catalog
                 require(
-                    catalog.approved.get(catalog.default) == definition["same_session"],
+                    catalog.approved.get(catalog.default) == sequence_pin(definition),
                     "连续计划与当前选版不符，不可新建任务",
                 )
             pin = packages.bind(adapter, rules_for(definition))

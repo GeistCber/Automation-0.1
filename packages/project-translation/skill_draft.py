@@ -25,10 +25,12 @@ def create(
     source=None,
     expected=None,
     same_session=False,
+    host_handoff=False,
 ):
     """Copy only approved bytes into a new draft. No selection, grant or host access."""
     check_field(VERSION, version, "扩展版本")
     require(version != "1.0.0", "不得覆盖原版本")
+    require(not (host_handoff and same_session), "同端接续与指定换端须分别选版")
     dest = dest.absolute()
     check_path(dest.parent, directory=True)
     require(
@@ -43,7 +45,12 @@ def create(
     with TemporaryDirectory(dir=dest.parent) as tmp:
         folder = Path(tmp) / "draft"
         folder.mkdir()
-        plugin = "series_plugin.py" if same_session else "skill_plugin.py"
+        modules = ["skill_plugin.py"]
+        if same_session or host_handoff:
+            modules.append("series_plugin.py")
+        if host_handoff:
+            modules.append("handoff_plugin.py")
+        plugin = modules.pop()
         for old, checksum in manifest["code"].items():
             name = old.split("/", 3)[3]
             entry = BASE / plugin if name == "plugin.py" else original / name
@@ -53,8 +60,8 @@ def create(
             require(name == "plugin.py" or checksum == actual, "原始文件已变")
             (folder / name).write_bytes(raw)
             code[prefix + name] = actual
-        if same_session:
-            entry = BASE / "skill_plugin.py"
+        for module in modules:
+            entry = BASE / module
             check_path(entry)
             raw = entry.read_bytes()
             (folder / entry.name).write_bytes(raw)
@@ -89,7 +96,9 @@ def main():
     parser.add_argument("--skill-version")
     parser.add_argument("--source", type=Path)
     parser.add_argument("--expected")
-    parser.add_argument("--same-session", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--same-session", action="store_true")
+    mode.add_argument("--host-handoff", action="store_true")
     print(create(**vars(parser.parse_args())))
 
 

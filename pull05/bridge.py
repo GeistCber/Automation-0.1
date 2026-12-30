@@ -255,7 +255,10 @@ def close_batch(home, event, candidate):
 def pump(home, host, thread, *, remaining=None, expected=None, **binding):
     """Process one target. An existing slot survives a restart and never causes a blind resend."""
     plan.check_binding(home, host, thread, home)
-    run_once(home, target=thread, event=expected)
+    results = run_once(home, target=thread, event=expected)
+    for item in results:
+        if item["status"] == "route_unavailable" and item["event"] == expected:
+            return item
     with Scheduler(home) as q:
         event = q.local_event(thread)
         if event is None:
@@ -328,10 +331,11 @@ def _chain_row(home, queue, first, event, parents):
     # just to display an unmaterialized order. Legacy chains retain their two-hop cap.
     index = len(parents)
     d = plan.frozen_definition(home, origin) if "routes" in origin or "stage" in origin else {}
-    if "same_session" not in d:
+    if not plan.sequence_pin(d):
         require(index < 2, "检测到意外的后继事件")
         return row
-    plan.check_session(d, p, index, origin["thread"])
+    thread = row["target"] if "host_handoff" in d else origin["thread"]
+    plan.check_session(d, p, index, thread)
     more = index + 1 < len(d["sequence"])
     decision = row["decision"]
     require(
@@ -401,11 +405,13 @@ def supervise(home, first, *, seconds, remaining=None):
                     continue
                 needs_delivery = m["phase"] == "ready" and not m.get("native_link")
         if needs_delivery:
+            with Scheduler(home) as q:
+                if not q.route_ready(row, local=True):
+                    return {"event": event, "status": "route_unavailable"}
+                live = q.read_presence(p["thread"])
             if p["host"] != "antigravity":
                 return {"event": event, "status": "desktop_connector_needed"}
             # Only the already registered Sidecar can receive a successor.
-            with Scheduler(home) as q:
-                live = q.read_presence(p["thread"])
             if not is_online(live):
                 return {"event": event, "status": "offline_or_busy"}
             _sidecar(home, p["thread"])
@@ -459,7 +465,11 @@ def trace(home, first):
                     require(
                         digest(d) == p["plan"]
                         and d.get("native")
-                        and row["attempt"] == m["schedule_attempt"],
+                        and row["attempt"] == m["schedule_attempt"]
+                        and (
+                            "host_handoff" not in d
+                            or (m["host"], m["thread"]) == (p["host"], row["target"])
+                        ),
                         "调度与业务绑定不符",
                     )
                     out.update(

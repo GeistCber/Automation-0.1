@@ -78,6 +78,7 @@ class Scheduler:
             or (path.exists() and path.stat().st_nlink != 1)
         ):
             raise ValueError("调度库不能链接到外部文件")
+        self.home = home
         self.box = Inbox(path)
         self.db = self.box.db
         self.db.executescript(
@@ -187,6 +188,35 @@ class Scheduler:
             )
         return dict(scope=scope, hold=None)
 
+    def route_ready(self, row, *, local):
+        """Do not reserve an ambiguous handoff, even if its last heartbeat is fresh."""
+        p = row["payload"]
+        if p.get("kind") != "pull" or ("routes" not in p and "stage" not in p):
+            return True
+        from pull05 import plan
+
+        try:
+            d = plan.frozen_definition(self.home, p)
+            if "host_handoff" not in d:
+                return True
+            index = p["stage"]
+            plan.check_session(d, p, index, row["target"])
+            plan.routes(self.home, d)
+            if index:
+                prior = self.get(row["parent"])
+                plan.check_result(prior["decision"], p, prior["attempt"])
+                if prior["child"] != row["event"] or prior["state"] != "delivered":
+                    return False
+            return (
+                local
+                and row["scope"] == d["name"]
+                and row["trigger"] in d["events"]
+                and (index == 0) == (row["parent"] is None)
+                and (index == 0) == (row["trigger"] != "result")
+            )
+        except (KeyError, TypeError, ValueError, OSError):
+            return False
+
     def _reserve(self, event, now, local):
         """Use one transaction for the due check, both exclusions and the attempt."""
         with self.box.atomic():
@@ -206,6 +236,8 @@ class Scheduler:
                 return dict(result, status="offline")
             if host.state == "busy":
                 return dict(result, status="busy")
+            if not self.route_ready(m, local=local):
+                return dict(result, status="route_unavailable")
             attempt = self.box.take(event, now=now)["attempt"]
             self.db.execute("INSERT INTO slots VALUES(?,?,?,?)", (event, target, scope, local))
             return dict(result, attempt=attempt, status="uncertain")

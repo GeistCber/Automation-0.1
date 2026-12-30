@@ -43,9 +43,9 @@ def _pending(home, queue, event):
 def _original(home, queue, row, business, *, changing_release=False):
     p = row["payload"]
     definition = plan.queued_definition(home, p)
-    if "same_session" in definition:
+    if plan.sequence_pin(definition):
         require(not changing_release, "连续计划已锁定扩展，换版须另建定义")
-        require(p["package05"]["digest"] == definition["same_session"], "冻结扩展不符")
+        require(p["package05"]["digest"] == plan.sequence_pin(definition), "冻结扩展不符")
     fields = {"kind", "name", "plan", "host", "thread", "instruction", "package05"}
     if "sequence" in definition:
         fields.update(("routes", "stage"))

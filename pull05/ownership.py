@@ -3,6 +3,7 @@
 import json
 
 from kernel03.graph import digest, encode, require
+from pull05.plan import sequence_pin
 
 
 def _tables(b):
@@ -164,7 +165,7 @@ def result(b):
         row and row[0] == m["merged"] and digest(json.loads(row[1])) == m["candidate"],
         "成果与回执不一致",
     )
-    if b.seed.get("definition05", {}).get("same_session"):
+    if sequence_pin(b.seed.get("definition05", {})):
         # finish can run in a new process without replaying merge's duplicate check.
         state = b.rt.state()
         facts = state["facts"]

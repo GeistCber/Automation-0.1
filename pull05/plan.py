@@ -45,6 +45,7 @@ def _checked_adapter(d):
             FIELDS | {"sequence", "native"},
             FIELDS | {"native"},
             FIELDS | {"sequence", "native", "same_session"},
+            FIELDS | {"sequence", "native", "host_handoff"},
         )
         and valid(d["name"])
         and type(d["version"]) is int
@@ -92,27 +93,32 @@ def _checked_adapter(d):
             d["native"] is True and "local-count" not in d["allowed_hosts"], "需要显式原生会话证据"
         )
     same = "same_session" in d
-    check_sequence = getattr(adapter, "check_same_session" if same else "check_sequence", None)
+    handoff = "host_handoff" in d
+    method = "check_same_session" if same else "check_sequence"
+    check_sequence = getattr(adapter, "check_host_handoff" if handoff else method, None)
     require(bool(check_sequence) == ("sequence" in d), "有序批次与业务契约不匹配")
     if "sequence" in d:
         steps = d["sequence"]
         require(
             type(steps) is list
-            and (len(steps) >= 2 if same else len(steps) == 2)
+            and (len(steps) >= 2 if same or handoff else len(steps) == 2)
             and "result" in d["events"],
-            "需要连续多批及前序触发授权" if same else "需要两批及前序触发授权",
+            "需要连续多批及前序触发授权" if same or handoff else "需要两批及前序触发授权",
         )
+        fields = {"host", "scope", "thread"} if handoff else {"host", "scope"}
         for item in steps:
             require(
                 type(item) is dict
-                and set(item) == {"host", "scope"}
+                and set(item) == fields
                 and item["host"] in d["allowed_hosts"]
                 and type(item["scope"]) is list
                 and 0 < len(item["scope"]) <= lim["max_rows"],
                 "执行步骤未获授权",
             )
             adapter.check_scope(item["scope"])
-        if same:
+        if handoff:
+            _check_handoff(d, steps)
+        elif same:
             require(
                 len(d["allowed_hosts"]) == 1
                 and steps[0]["scope"] == scope
@@ -135,12 +141,45 @@ def _checked_adapter(d):
     return adapter
 
 
+def _check_handoff(d, steps):
+    from pull05.messages import UUID
+
+    require(
+        len(d["events"]) > 1
+        and len(d["allowed_hosts"]) >= 2
+        and {s["host"] for s in steps} == set(d["allowed_hosts"])
+        and steps[0]["scope"] == d["scope"]
+        and len({digest(s["scope"]) for s in steps}) == len(steps),
+        "换端计划须明确首批、触发方式和不同宿主，不得重复批次",
+    )
+    owners = {}
+    previous = None
+    for step in steps:
+        host, thread = step["host"], step["thread"]
+        require(
+            type(thread) is str
+            and UUID.fullmatch(thread)
+            and thread == thread.lower()
+            and owners.get(thread, host) == host
+            and (not previous or previous["host"] != host or previous["thread"] == thread),
+            "换端须指定唯一归属的目标会话，相邻同端不可换绑",
+        )
+        owners[thread] = host
+        previous = step
+
+
+def sequence_pin(d):
+    """Only explicitly versioned sequences use the multi-stage queue protocol."""
+    return d.get("same_session", d.get("host_handoff"))
+
+
 def _contract(d):
     adapter = adapter_for(d["business"])
-    if "same_session" in d:
+    if "same_session" in d or "host_handoff" in d:
         resolve = getattr(adapter, "sequence_adapter", None)
-        require(callable(resolve) and type(d["same_session"]) is str, "缺少同端接续契约")
-        return resolve(d["same_session"])
+        pin = sequence_pin(d)
+        require(callable(resolve) and type(pin) is str and pin, "缺少连续批次契约")
+        return resolve(pin)
     return adapter
 
 
@@ -175,7 +214,7 @@ def stage_for(d, predecessor) -> int:
     """Legacy chains have exactly one successor. New chains carry an audited ordinal."""
     if predecessor is None:
         return 0
-    if "same_session" not in d:
+    if not sequence_pin(d):
         return 1
     index = predecessor.get("stage")
     require(type(index) is int and 0 <= index < len(d["sequence"]) - 1, "前序批次越界")
@@ -185,20 +224,40 @@ def stage_for(d, predecessor) -> int:
 def check_session(d, payload, index, thread):
     """Recheck the immutable route and ordinal independently of current defaults."""
     steps = d["sequence"]
+    handoff = "host_handoff" in d
+    targets = [s["thread"] for s in steps] if handoff else [thread] * len(steps)
     require(
         d["native"] is True
+        and type(index) is int
         and 0 <= index < len(steps)
         and payload.get("kind") == "pull"
         and payload.get("name") == d["name"]
         and payload.get("plan") == digest(d)
         and type(payload.get("stage")) is int
         and payload["stage"] == index
-        and payload.get("host") == steps[index]["host"] == steps[0]["host"]
-        and payload.get("thread") == thread
-        and payload.get("routes") == [thread] * len(steps)
-        and payload.get("package05", {}).get("digest") == d["same_session"],
+        and payload.get("host") == steps[index]["host"]
+        and (handoff or steps[index]["host"] == steps[0]["host"])
+        and payload.get("thread") == thread == targets[index]
+        and payload.get("routes") == targets
+        and type(payload.get("package05")) is dict
+        and payload["package05"].get("digest") == sequence_pin(d),
         "连续批次、绑定或路由不符",
     )
+    if handoff:
+        fields = {"kind", "name", "plan", "host", "thread", "instruction", "package05"}
+        fields.update(("stage", "routes"))
+        if d["flow"] is None:
+            fields.add("flow_hash")
+        if index:
+            fields.add("receipt")
+        require(
+            set(payload) == fields
+            and type(payload["instruction"]) is str
+            and len(payload["instruction"]) <= 180
+            and (index == 0 or payload["instruction"] == "")
+            and set(payload["package05"]) == {"id", "version", "digest", "policy"},
+            "交接载荷不能夹带其他指令或授权",
+        )
 
 
 def check_result(decision, payload, attempt):
@@ -359,8 +418,20 @@ def check_binding(home, host, thread, cwd=None):
     require(row and _workspace(home, row[0] if cwd is None else cwd) == row[0], "会话或工作区不符")
 
 
+def check_target(home, step):
+    """A named thread must identify exactly one native host in this copy."""
+    thread = step["thread"]
+    check_binding(home, step["host"], thread, home)
+    with closing(_db(home)) as db:
+        rows = db.execute("SELECT host FROM routes WHERE lower(thread)=?", (thread,)).fetchall()
+    require(rows == [(step["host"],)], "目标会话归属不唯一，暂停交接")
+    return thread
+
+
 def routes(home, d):
     """Freeze one unambiguous local binding per stage for a new chain."""
+    if "host_handoff" in d:
+        return [check_target(home, step) for step in d["sequence"]]
     with closing(_db(home)) as db:
         out = []
         for step in d["sequence"]:

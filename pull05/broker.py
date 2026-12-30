@@ -20,6 +20,7 @@ from kernel03.graph import digest, encode, require, load
 from kernel03.runtime import Runtime, uid
 from pull05 import correction, material, packages, publication, skills
 from pull05.delivery import UUID
+from pull05.plan import sequence_pin
 
 
 def policy() -> dict:
@@ -101,7 +102,7 @@ def create(
     event = event or uid()
     if schedule_attempt is not None:
         require(definition and re.fullmatch("[0-9a-f]{32}", schedule_attempt), "需要有效调度尝试")
-    if definition and "same_session" in definition:
+    if definition and sequence_pin(definition):
         from pull05.relay import _predecessor
         from pull05.scheduler import Scheduler
 
@@ -295,7 +296,7 @@ class Broker:
             (m["event"], scope, attempt, scope),
         ).fetchone()
         require(row and row[0] in ("uncertain", "delivered"), "调度已暂停、已结束或需对账")
-        if "same_session" in self.seed["definition05"]:
+        if sequence_pin(self.seed["definition05"]):
             self._check_session(m, json.loads(row[1]), row[2])
         if self.seed.get("predecessor") and self.seed["definition05"].get("sequence"):
             parent = self.seed["predecessor"]
@@ -324,12 +325,15 @@ class Broker:
 
     def _check_session(self, m, envelope, trigger):
         """Validate the attached queue under the same lock as the lease or decision."""
-        from pull05.plan import check_result, check_session, stage_for
+        from pull05.plan import check_result, check_session, check_target, stage_for
 
         d = self.seed["definition05"]
         parent = self.seed.get("predecessor")
         payload = envelope["data"]
-        check_session(d, payload, stage_for(d, parent), m["thread"])
+        index = stage_for(d, parent)
+        check_session(d, payload, index, m["thread"])
+        if "host_handoff" in d:
+            check_target(self.home, d["sequence"][index])
         require(
             envelope["target"] == m["thread"]
             and envelope["scope"] == d["name"]
@@ -422,7 +426,7 @@ class Broker:
         # Reuse the existing event-local log so already paused orders need no migration.
         if (
             stop.get("reason") != "manual_hold"
-            or not self.seed.get("definition05", {}).get("same_session")
+            or not sequence_pin(self.seed.get("definition05", {}))
             or m.get("native_link", {}).get("turn") != turn
             or m.get("watch", {}).get("turn") != turn
         ):
@@ -609,7 +613,7 @@ class Broker:
         if reason == "reconcile_cancel":
             require(text.strip(), "需核对无法唯一关联的取消信号，再说明恢复依据")
         if (
-            self.seed.get("definition05", {}).get("same_session")
+            sequence_pin(self.seed.get("definition05", {}))
             and reason == "manual_hold"
             and link
             and m["held"] in ("ready", "claimed", "confirmed")
@@ -1203,7 +1207,7 @@ class Broker:
             require(m["candidate"] == digest(m["answer"]), "候选变化")
             definition = self.seed.get("definition05", {})
             native = definition.get("native")
-            if native and (m["phase"] == "submitted" or definition.get("same_session")):
+            if native and (m["phase"] == "submitted" or sequence_pin(definition)):
                 from pull05.bridge import check_answer
 
                 self.check_schedule(m)
@@ -1262,7 +1266,7 @@ class Broker:
         )
         with self.transaction() as m:
             if m["phase"] == "checking":
-                if self.seed.get("definition05", {}).get("same_session"):
+                if sequence_pin(self.seed.get("definition05", {})):
                     self.check_schedule(m)
                 m["phase"] = "review"
                 m["notify"] = "delivered"

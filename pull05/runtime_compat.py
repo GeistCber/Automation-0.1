@@ -64,6 +64,18 @@ CRASH_RECOVERY = {
 }
 
 
+# A separate route contract keeps older plan shapes and installed manifests intact.
+HOST_HANDOFF = {
+    "pull05/bridge.py": "0c2111a0740dde6139ccdad1f9af516ddbe25c5a40357902fd2d5077cda1089d",
+    "pull05/broker.py": "588022d7d9cdbbc3ab976653771942658e6216d30efce6794790ef6f0a5099bf",
+    "pull05/ownership.py": "7cd0322c3c429d3f449271b550300451382c16853f22d8ae55392ccd068db390",
+    "pull05/plan.py": "1c91f858dd8356cbc6dc8592f97902c1f28b38407fe589e00024043f0e700932",
+    "pull05/queued_flow.py": "d01b2ee7ffeaafcfedd7b96500b6fdbc0ac321aca0c643c8f44f1324d041d972",
+    "pull05/relay.py": "2a299cf1cc2f6f98e1a099e1c7aeb9298b416d2df117fa223044bd254989497a",
+    "pull05/scheduler.py": "74ed518cc45482452857ab80ff6d5df17c9ac0c88190890c6fcda44316453ada",
+}
+
+
 def installed_code(code):
     if digest(code) == ORIGINAL_CODE:
         return {
@@ -74,5 +86,6 @@ def installed_code(code):
             **CONTINUATIONS,
             **INTERRUPTED_SUBMISSIONS,
             **CRASH_RECOVERY,
+            **HOST_HANDOFF,
         }
     return code

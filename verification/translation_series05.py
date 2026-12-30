@@ -28,13 +28,13 @@ def candidate(index):
 
 
 class Series(lab.Lab):
-    def __init__(self, root, host="codex"):
+    def __init__(self, root, host="codex", *, version=VERSION, **options):
         super().__init__(root)
         build = import_module("packages.project-translation.skill_draft")
-        folder = root / VERSION
-        self.pin = build.create(VERSION, folder, same_session=True)
+        folder = root / version
+        self.pin = build.create(version, folder, **(options or {"same_session": True}))
         self.rules("install", "--source", str(folder), "--expected", self.pin)
-        self.rules("select", "--business", lab.NAME, "--version", VERSION, "--expected", self.pin)
+        self.rules("select", "--business", lab.NAME, "--version", version, "--expected", self.pin)
         steps = []
         for start in (2, 4, 6):
             name = f"essay.P{start}-{start + 1}"
@@ -138,6 +138,10 @@ def _submit(home, d, event, host, transcript):
     folder = home / "batches" / batch
     step = _notify(home, event, host, transcript)
     with closing(Broker(home, event)) as b:
+        if "host_handoff" in d:
+            from verification.translation_handoff05 import check_recipient
+
+            check_recipient(b, row, parent)
         token, confirm = receive(b)
         reply = confirm()
         check.assertEqual(reply["predecessor"], parent)
@@ -145,13 +149,18 @@ def _submit(home, d, event, host, transcript):
         source = json.loads(reply["work"].rsplit("\n", 1)[1])
         check.assertEqual(source["prefix"], digest(prior))
         check.assertEqual(source["batch"]["id"], batch)
-        check.assertNotIn("skill", reply)
+        if "host_handoff" in d:
+            from verification.translation_handoff05 import check_transfer
+
+            check_transfer(b, token, reply)
+        else:
+            check.assertNotIn("skill", reply)
         check.assertEqual(home / source["candidate"], folder / "candidate.json")
         if i:
             ack = b.meta()["ack"]
             check.assertEqual(ack["last_effect"], parent["receipt"])
             check.assertEqual(ack["last_batch"], d["sequence"][i - 1]["scope"][0]["batch"])
-            check.assertEqual(ack["previous_executor"], host)
+            check.assertEqual(ack["previous_executor"], d["sequence"][i - 1]["host"])
             check.assertEqual(parent["stage"], i - 1)
             check.assertEqual(parent["event"], row["parent"])
             with check.assertRaisesRegex(ValueError, "交接不符"):
@@ -195,6 +204,10 @@ def _decide(home, event, choice, definition, *, decision_only=False):
         check.assertEqual(batches, ["essay.P2-3", "essay.P4-5", "essay.P6-7"])
         index = batches.index(m["answer"]["batch"])
         check.assertEqual(m["answer"]["rows"][0]["sha256"], digest(candidate(index)))
+        if "host_handoff" in definition and "skill" in m:
+            from verification.translation_handoff05 import observe
+
+            observe(b, m)
     check.assertEqual(bridge.reconcile(home, event)["status"], "review")
     with closing(Broker(home, event)) as b:
         m = b.meta()
@@ -216,11 +229,11 @@ def _decide(home, event, choice, definition, *, decision_only=False):
         return record["receipt"]
 
 
-def _action(home, packet, transcript):
+def _action(home, packet, transcript, host=None):
     from pull05 import bridge, plan, relay, scheduler
 
     d = packet["plan"]
-    host = d["allowed_hosts"][0]
+    host = host or d["allowed_hosts"][0]
     op = packet["stage"]
     if op == "queue":
         return _queue(home, d, host, transcript)
@@ -254,7 +267,9 @@ def _action(home, packet, transcript):
     if op == "migrate":
         from automation.migration import migrate
 
-        return migrate(home, event, lab.NAME, lab.VERSION, lab.EXPECTED, d["same_session"], "测试")
+        return migrate(
+            home, event, lab.NAME, lab.VERSION, lab.EXPECTED, plan.sequence_pin(d), "测试"
+        )
     if op == "prepare":
         adapter, frozen, parent = relay.sequence_inputs(home, event)
         parts = adapter.reading_for(home, frozen, parent)
@@ -309,7 +324,14 @@ def worker():
         patch.object(sim, "TURN", str(uuid4())),
     ):
         try:
-            output = _action(home, packet, transcript if d["allowed_hosts"][0] == "codex" else ag)
+            if "host_handoff" in d and packet["stage"] != "check":
+                from verification.translation_handoff05 import action
+
+                output = action(home, packet, transcript)
+            else:
+                output = _action(
+                    home, packet, transcript if d["allowed_hosts"][0] == "codex" else ag
+                )
         except ValueError as exc:
             output = dict(rejected=str(exc))
     print(encode(output))

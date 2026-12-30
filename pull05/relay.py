@@ -17,10 +17,12 @@ from pull05.plan import (
     active,
     check_binding,
     check_result,
+    check_session,
     options,
     preflight,
     queued_definition,
     routes,
+    sequence_pin,
     stage_for,
 )
 from pull05.scheduler import Scheduler
@@ -66,8 +68,8 @@ def _stage(home, row, d):
         and p["thread"] == p["routes"][idx] == row["target"],
         "批次或路由变化",
     )
-    if "same_session" in d:
-        require(p.get("package05", {}).get("digest") == d["same_session"], "连续计划扩展不符")
+    if sequence_pin(d):
+        check_session(d, p, idx, row["target"])
     return idx
 
 
@@ -109,7 +111,7 @@ def _predecessor(home, q, row, d):
             and b.rt.state()["facts"]["decision"] == "approve",
             "前序回执不匹配",
         )
-        if "same_session" in d:
+        if sequence_pin(d):
             require(b.seed["package05"] == p["package05"], "前序执行版本不符")
             prior_content = b.adapter.handoff_for(b.seed, stored["answer"])
             prior_content = dict(prior_content, stage=idx - 1)
@@ -135,7 +137,7 @@ def sequence_inputs(home: Path, event: str):
         p = row["payload"]
         d = queued_definition(home, p)
         require(
-            "same_session" in d
+            sequence_pin(d)
             and not row["hold"]
             and row["state"] in ("pending", "uncertain")
             and row["trigger"] in d["events"],
@@ -241,7 +243,7 @@ def _deliver(home, event, remaining, q, row):
     check_binding(home, p["host"], p["thread"])
     # The new contract resolves its own parent at the creation boundary, including
     # when the caller enters through the Python API instead of this mailbox.
-    parent = None if "same_session" in d else _predecessor(home, q, row, d)
+    parent = None if sequence_pin(d) else _predecessor(home, q, row, d)
     with Inbox(home / "inbox05.sqlite3") as box, box.atomic():
         current = q.get(event)
         require(
@@ -293,10 +295,10 @@ def finish(home, event, next_target=None):
         d = b.seed["definition05"]
         if d.get("sequence"):
             require(next_target is None, "连续任务的后继只能按定义生成")
-            if "same_session" not in d and row["parent"]:
+            if not sequence_pin(d) and row["parent"]:
                 # A historical terminal receipt requires no new dispatch authorization.
                 return q._finish(event, row["attempt"], "accepted", receipt)
-            if "same_session" in d and not row["decision"]:
+            if sequence_pin(d) and not row["decision"]:
                 b.check_schedule(m)
             p = row["payload"]
             idx = _stage(home, row, d)
@@ -305,7 +307,7 @@ def finish(home, event, next_target=None):
                 stage_for(d, parent) == idx
                 and (parent or {}).get("event") == row["parent"]
                 and (m["host"], m["thread"]) == (p["host"], p["thread"])
-                and ("same_session" not in d or p["package05"] == b.seed["package05"]),
+                and (not sequence_pin(d) or p["package05"] == b.seed["package05"]),
                 "执行批次或目标与排队授权不符",
             )
             if idx + 1 == len(d["sequence"]):
