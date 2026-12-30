@@ -224,6 +224,7 @@ def _operation(home, packet):
                 work=digest(reply["work"]),
                 view=digest(view),
                 request_bytes=len(encode([view, reply]).encode()),
+                **({"skill": reply["skill"]} if "skill" in reply else {}),
             )
         if stage == "row":
             return b.adapter.receipt(home, b.seed["fixed"]["source"])
@@ -236,7 +237,13 @@ def _operation(home, packet):
         with scheduler.Scheduler(home) as q:
             row = q.get(event)
             require(not row["decision"] and not row["child"], "发生意外结案或后继")
-        forbidden = {"native_receipt_verified", "window_checked", "decision", "merged"}
+        forbidden = {
+            "native_receipt_verified",
+            "window_checked",
+            "decision",
+            "merged",
+            "skill_loaded",
+        }
         require(
             status["phase"] == "submitted"
             and status["events"].count("stored") == 1

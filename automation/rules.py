@@ -5,6 +5,7 @@ from contextlib import closing
 import difflib
 import json
 from pathlib import Path
+import sqlite3
 
 from jobs.compatibility import BUILTIN, BUSINESS
 from kernel03.graph import digest, require
@@ -86,7 +87,35 @@ def _bound(home, event):
         request=digest(state["facts"]["request"]),
         candidate=meta.get("candidate"),
         receipt=meta.get("merged"),
+        **({"skill": meta.get("skill_receipt", meta["skill"])} if "skill" in meta else {}),
     )
+
+
+def _skill_permit(home, event, business):
+    """Preview a disabled local permit without importing the extension or editing a queue."""
+    from jobs.registry import safe_home
+    from pull05.skills import permit
+    from .releases.files import check_path
+
+    database = safe_home(home) / "scheduler05.sqlite3"
+    check_path(database)
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+        row = db.execute("SELECT payload FROM wake_events WHERE event=?", (event,)).fetchone()
+    require(row, "未登记事件")
+    payload = json.loads(row[0])["data"]
+    pin = payload.get("package05")
+    require(payload.get("kind") == "pull" and pin, "缺少扩展绑定")
+    _, manifest = catalog.verify(business, pin["version"])
+    require(
+        manifest["id"] == pin["id"]
+        and digest(manifest) == pin["digest"]
+        and len(manifest["skills"]) == 1,
+        "需要本事件绑定的单一 Skill 依赖",
+    )
+    asset, checksum = next(iter(manifest["skills"].items()))
+    source = f"extensions/{pin['id']}/{pin['version']}/{asset}"
+    path, grant = permit(event, payload, pin, payload["plan"], source, checksum)
+    return dict(path=str(path), grant=grant)
 
 
 def _parse(argv):
@@ -94,6 +123,10 @@ def _parse(argv):
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("list")
     op = sub.add_parser("bound")
+    op.add_argument("--home", type=Path, required=True)
+    op.add_argument("--event", required=True)
+    op = sub.add_parser("skill-permit")
+    op.add_argument("--business", required=True)
     op.add_argument("--home", type=Path, required=True)
     op.add_argument("--event", required=True)
     for name in ("inspect", "install"):
@@ -143,6 +176,8 @@ def main(argv):
         return _list()
     if action == "bound":
         return _bound(args.home, args.event)
+    if action == "skill-permit":
+        return _skill_permit(args.home, args.event, args.business)
     if action == "inspect":
         return _inspect(args.source)
     if action == "install":

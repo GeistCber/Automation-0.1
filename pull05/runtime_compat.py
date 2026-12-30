@@ -29,7 +29,18 @@ SCHEDULER_READS = {
 }
 
 
+# Existing prompts, grants and asset-only manifests do not opt into stage dispatch.
+# Pin the new admission, confirmation and evidence paths together, including the helper.
+STAGE_INPUTS = {
+    "pull05/broker.py": "2287ebf84bdc5c519fc19abaa49431229f8e1e7f9f8676ebbb3a5678985cbcd7",
+    "pull05/material.py": "2ef2d32e1e3a5876307902a4743318f7d28e5a8372a1296334bc33773b28a9b7",
+    "pull05/plan.py": "0c22bb6380efdbd76c1c66641809d5ff9aea1eacd5fff64085ad905bf1b9c325",
+    "pull05/relay.py": "8b38c2a38852d22edb80eb0a945a0c6c343467fa4f38d3ce511478ad631406c5",
+    "pull05/skills.py": "c90a56afe6b75245c1aec1d4a2e86f7ce48c120c8b08904d156551cf758ab0ab",
+}
+
+
 def installed_code(code):
     if digest(code) == ORIGINAL_CODE:
-        return {**code, **ADMISSION, **SCHEDULER_READS}
+        return {**code, **ADMISSION, **SCHEDULER_READS, **STAGE_INPUTS}
     return code

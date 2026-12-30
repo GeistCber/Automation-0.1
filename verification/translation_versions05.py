@@ -38,6 +38,22 @@ def _command(home, packet):
         return dict(event=event, pin=p["package05"], plan=p["plan"], flow=p["flow_hash"])
 
     event = packet["event"]
+    if op == "skill-permit":
+        return rules.main(
+            ["skill-permit", "--home", str(home), "--event", event, "--business", lab.NAME]
+        )
+    if op == "admission":
+        with scheduler.Scheduler(home) as q:
+            row = q.get(event)
+            return dict(queue=row["state"], hold=row["hold"], order=dbpath(home, event).exists())
+    if op == "resume-queue":
+        with scheduler.Scheduler(home) as q:
+            return q.resume(q.get(event)["scope"], "已复核隔离用例的授权")
+    if op == "offline-verify":
+        with closing(Broker(home, event)) as b:
+            require(not b.seed["definition05"].get("native"), "禁止原窗核验")
+            require("skill" in b.rt.state()["facts"]["request"], "缺少模拟 Skill")
+            return b.verify(FIRST, "synthetic")
     if op == "deliver":
         return lab._deliver(home, event, packet["pin"])
     if op == "retry":
@@ -73,7 +89,12 @@ def _command(home, packet):
             Path(info["path"]) == lab.ROOT / "extensions" / lab.NAME / version,
             "登记位置不符",
         )
-        return dict(pin=info["binding"], request=info["request"], generation=info["generation"])
+        return dict(
+            pin=info["binding"],
+            request=info["request"],
+            generation=info["generation"],
+            **({"skill": info["skill"]} if "skill" in info else {}),
+        )
     if op == "confirm":
         with closing(Broker(home, event)) as b:
             args = dict(event=event, token=packet["token"], ack=packet["ack"])

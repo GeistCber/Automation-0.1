@@ -214,6 +214,9 @@ def options(d):
 
 def queued_definition(home, payload):
     """Only package-bound events can resolve an older installed definition by digest."""
+    from jobs.registry import JOBS
+    from pull05.packages import Unavailable
+
     if "package05" not in payload:
         return active(home, payload["name"])
     with closing(_db(home)) as db:
@@ -221,9 +224,13 @@ def queued_definition(home, payload):
             "SELECT body FROM plans WHERE name=? AND hash=?", (payload["name"], payload["plan"])
         ).fetchone()
     require(row, "原定义缺失，保留排队工作单待核")
-    d = check(json.loads(row[0]))
+    d = json.loads(row[0])
     require(digest(d) == payload["plan"] and d["name"] == payload["name"], "原定义摘要不符")
-    return d
+    # A partially damaged standalone installation may have no usable interface at all.
+    # Keep the pending order on hold even when there is no sibling to supply its schema.
+    if d["business"] not in JOBS:
+        raise Unavailable("扩展不可用，保留原单待核（无完整的已登记业务接口）")
+    return check(d)
 
 
 def _workspace(home, cwd):

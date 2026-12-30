@@ -1,7 +1,7 @@
 """One wire projection for admission and delivery. Never truncate a bound input."""
 
 from kernel03.graph import encode, require
-from pull05 import correction
+from pull05 import correction, skills
 
 
 class MaterialBudget(ValueError):
@@ -64,6 +64,9 @@ def confirmation(adapter, seed, m, request, resume, read_only, *, preview):
         **correction.issue(m, read_only),
         "next": next_hint,
     }
+    if "skill" in request:
+        require(definition and (preview or not read_only), "本次确认不得调度 Skill")
+        response["skill"] = skills.dispatch(seed, m, request["skill"], response["work"])
     if definition:
         required = max(minimum, size([seed["fixed"]["handoff"]["view"], response]))
         if required > limit:

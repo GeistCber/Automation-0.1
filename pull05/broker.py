@@ -18,7 +18,7 @@ from jobs.registry import (
 )
 from kernel03.graph import digest, encode, require, load
 from kernel03.runtime import Runtime, uid
-from pull05 import correction, material, packages, publication
+from pull05 import correction, material, packages, publication, skills
 from pull05.delivery import UUID
 
 
@@ -168,7 +168,7 @@ def create(
         material.confirmation(
             adapter,
             seed,
-            dict(host=host, instruction=instruction),
+            dict(event=event, host=host, thread=thread, generation=1, instruction=instruction),
             s["facts"]["request"],
             {},
             False,
@@ -465,6 +465,7 @@ class Broker:
             "revision": s["rev"],
             "batch": self.seed["base"]["batch"]["id"],
             "business": self.business,
+            **({"skill": m.get("skill_receipt", m["skill"])} if "skill" in m else {}),
             **({"correction": m["correction"]} if "correction" in m else {}),
             "events": [r[0] for r in self.sql.execute("SELECT kind FROM delivery ORDER BY seq")],
         }
@@ -605,6 +606,7 @@ class Broker:
                     if self.read_only(m):
                         m["read_only"] = True
                     m.pop("ack", None)
+                    m.pop("skill", None)
                     m.pop("watch", None)
                     m.pop("native_link", None)
                     m.pop("status_probe", None)
@@ -620,11 +622,15 @@ class Broker:
                 )
                 correction.revise(m, self.rt.state()["facts"]["request"], text)
                 m["phase"] = "claimed"
+                m.pop("skill", None)
                 try:
                     self.check_budget(m)
                 except material.MaterialBudget as exc:
                     # An explicit correction retires the old authority even if it cannot fit.
                     self._over_budget(m, exc)
+                    denied = exc
+                except skills.SkillUnavailable as exc:
+                    self._hold(m, "skill_unavailable")
                     denied = exc
             else:
                 raise ValueError("控制命令无效")
@@ -965,6 +971,14 @@ class Broker:
             receipt = dict(
                 correction=binding["correction"], material=digest([handoff["view"], public])
             )
+        if "skill" in response:
+            skill = {k: v for k, v in response["skill"].items() if k != "text"}
+            state = self.rt.state()
+            require(
+                state["stage"] == skill["stage"] and state["pending"]["action"] == skill["action"],
+                "Skill 与工作阶段或动作不符",
+            )
+            binding["skill"] = receipt["skill"] = skill
         self.log("confirmed", ack=digest(args["ack"]), **receipt)
         return response
 
@@ -1028,6 +1042,9 @@ class Broker:
             and len(encode(answer).encode()) <= self.rules["max_response_bytes"],
             "未确认或超出预算",
         )
+        request = self.rt.state()["facts"]["request"]
+        if "skill" in request:
+            skills.authorize(self.seed, binding, request["skill"])
         self.validate(answer, binding)
         binding.update(phase="submitted", candidate=digest(answer), answer=answer)
         self.log(
@@ -1048,12 +1065,13 @@ class Broker:
     def validate(self, answer, binding=None):
         job = self.check_material()
         source = self.seed["fixed"]["source"]
-        answer = correction.for_validation(
-            self.meta() if binding is None else binding,
-            self.rt.state()["facts"]["request"],
-            answer,
-            source,
-        )
+        binding = self.meta() if binding is None else binding
+        request = self.rt.state()["facts"]["request"]
+        if "skill" in request:
+            skills.check_confirmation(
+                self.seed, binding, request, correction.check(binding, request)
+            )
+        answer = correction.for_validation(binding, request, answer, source)
         self.adapter.validate(job, source, answer)
 
     def _proof(self, m, evidence):
@@ -1080,9 +1098,10 @@ class Broker:
             "instruction": m["instruction"],
             **({"correction": m["correction"]} if "correction" in m else {}),
             "generation": m["generation"],
+            **({"skill": m["skill_receipt"]} if "skill_receipt" in m else {}),
         }
 
-    def verify(self, thread, turn):
+    def verify(self, thread, turn, *, skill_observer=None):
         """Require operator evidence on a desktop or a distinct local computation receipt."""
         self.ensure_package()
         with self.transaction() as m:
@@ -1100,12 +1119,17 @@ class Broker:
             self.adapter.check_ack(self.seed["fixed"]["handoff"], m["ack"])
             require(m["candidate"] == digest(m["answer"]), "候选变化")
             if m["phase"] == "submitted":
-                if self.seed.get("definition05", {}).get("native"):
+                native = self.seed.get("definition05", {}).get("native")
+                if native:
                     from pull05.bridge import check_answer
 
                     self.check_schedule(m)
                     require(check_answer(self, m) == turn, "未核对真实轮次和候选回执")
                     self.log("native_receipt_verified", turn=turn, candidate=m["candidate"])
+                if "skill" in self.rt.state()["facts"]["request"]:
+                    require(native and "skill" in m, "Skill 未验证加载，离线候选仅收存")
+                    m["skill_receipt"] = skills.observation(m, turn, skill_observer)
+                    self.log("skill_loaded", **m["skill_receipt"])
                 m.update(phase="checking", turn=turn)
                 self._evidence(m)
                 self.log(

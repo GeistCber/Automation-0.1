@@ -29,6 +29,8 @@ python -m automation rules inspect --source $draft
 
 首次从内置版导出时，草稿携带流程、材料组装、渲染、校验、复核、对照和合入模块。保留兼容的共用工具协议、配置入口、动作接口与历史数据读取接口。原工作流没有独立 Skill 输入，`skills` 保持为空。独立文件依赖按包内路径和原始字节核验，代码按 LF 核验。不会自动搜索全局同名 Skill，也不自动向宿主追加提示词。
 
+独立业务 `project-translation` 另有[可选 Skill 调度](../packages/project-translation/README.md#可选-skill-调度)。通过专用草稿选择阶段依赖，`rules skill-permit` 只预览已排队事件的授权模板。普通 `rules draft` 仍按原规则复制依赖。已有 `edition` 资产不会因此获得执行权限。
+
 ## 安装、选择和恢复
 
 Python 扩展在本机进程内执行，拥有该进程的文件权限。这里只接受操作者审查过的代码。摘要校验可识别内容差异，不能证明作者身份或限制代码权限。使用独立核对后认可的清单摘要 `$approved`，不要将未知包的输出直接传给安装命令。

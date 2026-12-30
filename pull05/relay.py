@@ -9,6 +9,7 @@ from pathlib import Path
 from kernel03.graph import digest, encode, require
 from pull05.material import MaterialBudget
 from pull05.publication import IncompleteOrder
+from pull05.packages import Unavailable
 from pull05 import queued_flow
 from pull05.broker import Broker, create, dbpath
 from pull05.events import Inbox
@@ -154,7 +155,7 @@ def deliver(home, event, remaining):
         row = q.get(event)
         try:
             return _deliver(home, event, remaining, q, row)
-        except (MaterialBudget, IncompleteOrder) as exc:
+        except (MaterialBudget, IncompleteOrder, Unavailable) as exc:
             _wait(home, q, row, exc)
             raise
 

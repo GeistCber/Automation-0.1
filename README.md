@@ -28,6 +28,8 @@
 
 **单批译校接入**　[可安装源码与离线复核](packages/project-translation/README.md)使用独立业务名 `project-translation`。运行 `python -B -S -X utf8 -m unittest -v verification.test_project_translation05` 在临时副本验证装载、取材和收件。默认不登记，不派发到原窗。
 
+**可选 Skill**　首次打开仍用上面的默认离线启动项。1.0.0 和未选 Skill 的新单保持原提示词。只有在[单批译校阶段显式选用并按事件授权](packages/project-translation/README.md#可选-skill-调度)后，`confirm` 才单独返回 `skill`。用 `python -B -S -X utf8 -m unittest -v verification.test_translation_skills05` 检查临时安装、领取、纠正、收件与模拟宿主凭据。未接入真实宿主加载记录时，`load` 为 `unverified`，候选停在收存阶段。
+
 **历史末批回放**　[§83 到 §104 的临时镜像对照](docs/chapter05.md)检查历史候选经过本地队列后，书稿、DOCX 和 EPUB 内容是否保持一致。需要单独提供已核对的历史文件。默认启动不会访问任何书库或宿主。
 
 当前操作与验收记录见 [docs](docs)，早期译校配置和只读快照见 [config/translation](config/translation)。这些配置和本机实例的数据库分别保存。

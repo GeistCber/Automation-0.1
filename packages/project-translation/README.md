@@ -1,6 +1,6 @@
 # 单批译校扩展 project-translation
 
-本包在 Automation 0.5 的独立安装中处理一个明确授权的批次，终点是**收存候选，等待核验**。不附书稿、私有提示词、会话绑定或 Skill。默认启动不安装本包，旧业务 `edition` 和历史任务继续用原绑定。
+本包在 Automation 0.5 的独立安装中处理一个明确授权的批次，离线终点是**收存候选，等待核验**。不附书稿、私有提示词、会话绑定或真实 Skill。默认启动不安装本包，旧业务 `edition` 和历史任务继续用原绑定。
 
 ## 离线复核
 
@@ -98,3 +98,54 @@ python -B -S -X utf8 -m verification.translation_versions05 --sample $sampleCopy
 ```
 
 第一条只用合成数据。第二条另需上文的脱敏副本和既有 B 候选。[验证器](../../verification/translation_versions05.py)在同一临时安装中使用四个独立任务库，依次重开进程核对入队、建单与实际确认结果。输出的 `work` 为各单实际提示的协议摘要。`stable_work` 只从工作材料中剔除随机 `attempt` 后再计算，用于比较不同单子。每张单另外保留完整材料和实际请求的校验。既有 B 候选只在未纠正的旧单中收存一次。纠正用例只测试拒绝旧稿，修订后提交成功另由合成用例验证。
+
+## 可选 Skill 调度
+
+**只用提示词时无需操作。** 保留原安装和默认版本即可。也可以制作一份没有 Skill 的新版草稿。旧任务继续使用入队时的包和流程。需要 Skill 时先单独制作新版本，再分别决定是否选版、是否允许这一张单使用它。示例版本号只供独立实验使用。
+
+### 制作新草稿
+
+从工程副本根目录运行。准备一个经审阅的独立 `SKILL.md` 副本，用 `$skillCopy` 指向其绝对路径，`$approvedSkill` 填写独立核对过的原始字节 SHA-256。保留 UTF-8 空格和换行。不要传入全局技能目录、链接、原书库或安装中的版本。目标目录必须尚不存在且位于安装区外。
+
+```powershell
+python -B -S -X utf8 -m packages.project-translation.skill_draft --version 1.1.0 --dest $draft --skill-id fixture --skill-version 2.3.4 --source $skillCopy --expected $approvedSkill
+python -B -S -X utf8 -m automation rules inspect --source $draft
+python -B -S -X utf8 -m automation rules diff --business project-translation --from-version 1.0.0 --source $draft
+```
+
+[草稿工具](skill_draft.py)核对冻结的 1.0.0，复用其流程、配置、材料、校验和交付代码，替换草稿内的[注册入口](skill_plugin.py)。`fixture` 和 `2.3.4` 分别是本次审阅指定的 Skill 标识与版本。包内唯一来源是 `skills/candidate/<标识>/<版本>/SKILL.md`。路径、原字节摘要和入口随扩展清单冻结。工作流必须从准备进入唯一的 `candidate / formal.translate`。不支持把依赖挂到准备、核验或审批动作，也不执行关联脚本。
+
+要制作纯提示词对照，仅传 `--version 1.1.1 --dest $plainDraft`。两个命令都只生成独立目录。按[版本操作](#以后新任务使用新提示词)复核新入口及清单，使用认可的包摘要分别安装和选用。草稿、安装、选版都不会开启单次授权。
+
+### 给一张隔离单授权
+
+先按原入口排队。用 `$work` 和 `$event` 指定当前副本和已排队事件。在首次投递前预览本单的授权文件。
+
+```powershell
+python -B -S -X utf8 -m automation rules skill-permit --business project-translation --home $work --event $event
+```
+
+命令只读返回 `path` 和默认关闭的 `grant`。逐项核对事件、宿主、会话、计划摘要、包摘要、含阶段和版本的来源及文件摘要。仅在该事件获明确授权后，由操作者在隔离安装的 `extensions/.local05/skill-<事件>.json` 中单独保存 `grant` 对象，将 `enabled` 设为布尔值 `true`。该目录由操作者管理，须与执行者可写的任务目录隔离。不要把此文件随材料、扩展或机器迁移。这里没有修改本机全局技能开关的步骤。
+
+| 情况 | 行为与处理 |
+| --- | --- |
+| 未选择 Skill | `confirm` 无 `skill` 字段，不需要授权文件。 |
+| 选用但未授权、字段不符或依赖损坏 | 建单受阻，原事件进入 `wait`。保持冻结版本。核对并恢复原件或授权后显式解除等待，继续原事件，不新排一张单。 |
+| 授权有效且预算充足 | 领取只给交接视图。确认后 `work` 保持原格式，另给 `skill.text`、版本、来源和摘要。共同计入 `max_request_bytes`，超限保留原单及完整输入。 |
+| 已下发后撤销权限 | 把本单的 `enabled` 改为 `false`，后续确认与新提交均会复查。已交给执行者的内容无法收回，须中止在途工作时另用暂停。 |
+| 换版或纠正 | 默认版变化不重绑旧单。单次纠正须重新确认，旧尝试的加载记录无效。恢复纯提示词默认值可用前文的 1.0.0 回退命令，保留有引用的所有版本。 |
+
+### 核对加载与收件
+
+用 `rules bound --home $work --event $event` 或工作单状态查看确认后的 `skill.load`。下发时为 `unverified`，表示**未验证加载**。确认记录只留标识、字节数和摘要等核对信息。技能正文不会并入 `work`、候选或通知。宿主没有独立加载凭据时可以离线收存候选，不能据此转入人工复核。
+
+可信宿主适配器可通过 Python 接口 `Broker.verify(thread, turn, skill_observer=reader)` 提供独立的加载记录。先通过原生通知、会话、轮次和候选回执检查，再调用 `reader(host, thread, turn)`。它从绑定宿主的加载日志读出并返回 [HostLoad](../../pull05/skills.py)。`fields` 必须与本次确认的元数据逐项对应，去除 `text`，增加本次 `turn`，并将 `load` 标为 `loaded`。`record` 是独立加载记录原字节，平台只留其 SHA-256。凭据来源的真实性由可信适配器负责。不能据确认回包自行拼造凭据。CLI、MCP 提交和候选文本均不提供凭据入口。当前没有接入真实加载日志读取器。
+
+### 离线复核可选调度
+
+```powershell
+python -B -S -X utf8 -m unittest -v verification.test_translation_skills05
+python -B -S -X utf8 -m verification.translation_skills05 --sample $sampleCopy
+```
+
+[合成测试](../../verification/test_translation_skills05.py)只使用临时安装和占位文本。其中一项以合成会话记录验证加载凭据、拒绝和重开，止于待人工复核。第二条命令只读上文指定的脱敏副本，分别比较排队旧单、已确认旧单、选用 Skill 的新单及纯提示词新版。每张单只领取一次并重开确认，不给历史候选补写 Skill 经历。缺少合格副本时只运行第一条。
