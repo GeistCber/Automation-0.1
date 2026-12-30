@@ -15,7 +15,7 @@ from pull05.broker import Broker, dbpath
 from pull05.codex_stop import resolve
 from pull05.delivery import signal
 from pull05.messages import UUID, packet
-from pull05.scheduler import Scheduler, run_once
+from pull05.scheduler import Scheduler, attached_online, is_online, run_once
 
 
 def _eligible(b, m):
@@ -88,10 +88,7 @@ def take(home, event, host, thread, *, root=None, source=None, project=None):
     """One-use output. Losing the handoff requires reconciliation, never a second send."""
     with closing(Broker(home, event)) as b, b.transaction(check_package=True) as m:
         _eligible(b, m)
-        live = b.sql.execute(
-            "SELECT state,expires FROM schedule.presence WHERE target=?", (thread,)
-        ).fetchone()
-        require(live and live[0] == "online" and live[1] > time.time(), "接收端状态已过期或忙碌")
+        require(attached_online(b.sql, thread), "接收端状态已过期或忙碌")
         require(
             (m["host"], m["thread"]) == (host, thread) and "native_link" not in m,
             "通道不符或已尝试通知，请先核对原窗",
@@ -138,12 +135,7 @@ def consume(home, thread, key):
     with closing(Broker(home, event)) as b, b.transaction(check_package=True) as m:
         _eligible(b, m)
         link, prompt = _bound(b, m)
-        live = b.sql.execute(
-            "SELECT state,expires FROM schedule.presence WHERE target=?", (thread,)
-        ).fetchone()
-        require(
-            live and live[0] == "online" and live[1] > time.time(), "目标已离线、忙碌或报到过期"
-        )
+        require(attached_online(b.sql, thread), "目标已离线、忙碌或报到过期")
         require(
             m["host"] == "antigravity"
             and thread == m["thread"]
@@ -270,12 +262,9 @@ def pump(home, host, thread, *, remaining=None, expected=None, **binding):
     plan.check_binding(home, host, thread, home)
     run_once(home, target=thread, event=expected)
     with Scheduler(home) as q:
-        slot = q.db.execute(
-            "SELECT event FROM slots WHERE local=1 AND target=?", (thread,)
-        ).fetchone()
-        if not slot:
+        event = q.local_event(thread)
+        if event is None:
             return {"status": "no_active_mail"}
-        event = slot[0]
         require(not expected or expected == event, "目标忙碌，禁止取走其它工作单")
         row = q.get(event)
         p = row["payload"]
@@ -288,11 +277,9 @@ def pump(home, host, thread, *, remaining=None, expected=None, **binding):
         )
         if row["hold"]:
             return {"status": "held"}
-        present = q.db.execute(
-            "SELECT state,expires FROM presence WHERE target=?", (thread,)
-        ).fetchone()
+        present = q.read_presence(thread)
     if row["state"] == "uncertain":
-        if not present or present[0] != "online" or present[1] <= time.time():
+        if not is_online(present):
             return {"status": "offline_or_busy"}
         delivery = relay.deliver(home, event, remaining)["delivery"]
         if not isinstance(delivery, dict):
@@ -308,7 +295,7 @@ def pump(home, host, thread, *, remaining=None, expected=None, **binding):
         # Only an explicit resume can open this generation. Retain the original queue slot.
         from pull05.dispatch import issue
 
-        if not present or present[0] != "online" or present[1] <= time.time():
+        if not is_online(present):
             return {"status": "offline_or_busy"}
         sent = issue(home, event, remaining=remaining, local_outbox=True)["delivery"]
         if not isinstance(sent, dict):
@@ -317,7 +304,7 @@ def pump(home, host, thread, *, remaining=None, expected=None, **binding):
             m = b.meta()
     if m["phase"] != "ready" or m["notify"] != "mailbox":
         return {"event": event, "status": m["phase"]}
-    if not present or present[0] != "online" or present[1] <= time.time():
+    if not is_online(present):
         return {"status": "offline_or_busy"}
     plan.preflight(
         definition,
@@ -379,10 +366,8 @@ def supervise(home, first, *, seconds, remaining=None):
                 return {"event": event, "status": "desktop_connector_needed"}
             # Only the already registered Sidecar can receive a successor.
             with Scheduler(home) as q:
-                live = q.db.execute(
-                    "SELECT state,expires FROM presence WHERE target=?", (p["thread"],)
-                ).fetchone()
-            if not live or live[0] != "online" or live[1] <= time.time():
+                live = q.read_presence(p["thread"])
+            if not is_online(live):
                 return {"event": event, "status": "offline_or_busy"}
             _sidecar(home, p["thread"])
             progress = pump(home, p["host"], p["thread"], expected=event, remaining=remaining)

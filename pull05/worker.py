@@ -116,11 +116,8 @@ def listen(home, thread, mode, duration):
             while True:
                 q.presence(thread, "online", ttl=15)
                 run_once(home, target=thread)
-                slot = q.db.execute(
-                    "SELECT event FROM slots WHERE target=? AND local=1", (thread,)
-                ).fetchone()
-                if slot:
-                    event = slot[0]
+                event = q.local_event(thread)
+                if event is not None:
                     row = q.get(event)
                     p = row["payload"]
                     require(

@@ -7,6 +7,7 @@ import sqlite3
 import sys
 import tempfile
 import time
+from typing import NamedTuple
 
 from pull05.events import Inbox, _seconds
 
@@ -31,6 +32,32 @@ def _public_payload(payload):
     # fields are opaque to the scheduler and must retain their original meaning.
     if isinstance(payload, dict) and (payload.get("kind") == "pull" or "package05" in payload):
         raise ValueError("kind=pull 和 package05 是保留字段，须通过 relay 绑定工作单")
+
+
+class HostPresence(NamedTuple):
+    """A snapshot. Check the deadline again at each handoff, even after closing the database."""
+
+    state: str
+    expires: float
+
+
+def _read_presence(db, target, *, attached=False) -> HostPresence | None:
+    sql = (
+        "SELECT state,expires FROM schedule.presence WHERE target=?"
+        if attached
+        else "SELECT state,expires FROM presence WHERE target=?"
+    )
+    row = db.execute(sql, (target,)).fetchone()
+    return HostPresence(*row) if row is not None else None
+
+
+def is_online(host: HostPresence | None) -> bool:
+    return host is not None and host.state == "online" and host.expires > time.time()
+
+
+def attached_online(db: sqlite3.Connection, target: str) -> bool:
+    """Check the attached schedule on the caller's transaction without reopening it."""
+    return is_online(_read_presence(db, target, attached=True))
 
 
 class Scheduler:
@@ -89,6 +116,16 @@ class Scheduler:
                 "INSERT OR REPLACE INTO presence VALUES(?,?,?)", (target, state, expires)
             )
         return dict(target=target, state=state, expires=expires)
+
+    def read_presence(self, target: str) -> HostPresence | None:
+        return _read_presence(self.db, target)
+
+    def local_event(self, target: str) -> str | None:
+        """Return the local slot, including held and already delivered work until release."""
+        row = self.db.execute(
+            "SELECT event FROM slots WHERE local=1 AND target=?", (target,)
+        ).fetchone()
+        return row[0] if row is not None else None
 
     def enqueue(self, key, trigger, *, target, scope, payload, due=None):
         _check(key, target, scope)
@@ -164,12 +201,10 @@ class Scheduler:
                 "SELECT 1 FROM slots WHERE target=? OR scope=?", (target, scope)
             ).fetchone():
                 return dict(result, status="busy")
-            host = self.db.execute(
-                "SELECT state,expires FROM presence WHERE target=?", (target,)
-            ).fetchone()
-            if not host or host["expires"] <= now or host["state"] == "offline":
+            host = self.read_presence(target)
+            if not host or host.expires <= now or host.state == "offline":
                 return dict(result, status="offline")
-            if host["state"] == "busy":
+            if host.state == "busy":
                 return dict(result, status="busy")
             attempt = self.box.take(event, now=now)["attempt"]
             self.db.execute("INSERT INTO slots VALUES(?,?,?,?)", (event, target, scope, local))

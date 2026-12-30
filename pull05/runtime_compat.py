@@ -21,7 +21,15 @@ ADMISSION = {
 }
 
 
+# The native bridge now defers slot and presence reads to the scheduler. Pin both
+# files as a unit. Keep the prior admission map and the published manifest intact.
+SCHEDULER_READS = {
+    "pull05/bridge.py": "19f5cd371ac97db767af86c0abd2872fbe0d52222a0756875a2d84033691ea65",
+    "pull05/scheduler.py": "462c1ea80bc207dc7c3d27300c0cacc50869f20fd2da454e95623ce235cfd323",
+}
+
+
 def installed_code(code):
     if digest(code) == ORIGINAL_CODE:
-        return {**code, **ADMISSION}
+        return {**code, **ADMISSION, **SCHEDULER_READS}
     return code

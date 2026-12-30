@@ -10,8 +10,9 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 import unittest
+from unittest.mock import patch
 
-from pull05.scheduler import Scheduler, main, run_once
+from pull05.scheduler import Scheduler, attached_online, is_online, main, run_once
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -53,6 +54,54 @@ class ScheduleTests(unittest.TestCase):
         sent = self.tick(deliver=lambda m: ("delivered", "received"))[0]
         self.assertEqual(sent["status"], "delivered")
         return event, sent["attempt"]
+
+    def test_local_slot_is_not_the_unread_mailbox(self):
+        event = self.add()
+        self.up()
+        self.assertIsNone(self.q.local_event("A"))
+        attempt = self.tick()[0]["attempt"]
+        self.assertEqual(self.q.local_event("A"), event)
+        self.assertIsNone(self.q.local_event("other"))
+        self.q.reconcile(event, attempt, "delivered", "received")
+        self.assertEqual(self.q.mail("A"), [])
+        self.q.hold("17", "stop", "operator")
+        with Scheduler(self.home) as reopened:
+            self.assertEqual(reopened.local_event("A"), event)
+            self.assertEqual(reopened.get(event)["hold"], "stop")
+        self.q.resume("17", "operator")
+        self.q.finish(event, attempt, "accepted", "receipt")
+        self.assertIsNone(self.q.local_event("A"))
+
+    def test_transport_slot_does_not_become_local_after_delivery(self):
+        event, _ = self.deliver()
+        self.assertEqual(self.q.get(event)["state"], "delivered")
+        self.assertIsNone(self.q.local_event("A"))
+
+    def test_expiry_is_checked_when_sending_not_when_reading(self):
+        self.assertFalse(is_online(self.q.read_presence("missing")))
+        for state in ("busy", "offline", "online"):
+            self.up(state=state)
+            snapshot = self.q.read_presence("A")
+            with patch("pull05.scheduler.time.time", return_value=69):
+                self.assertEqual(is_online(snapshot), state == "online")
+            with patch("pull05.scheduler.time.time", return_value=70):
+                self.assertFalse(is_online(snapshot))
+
+    def test_attached_read_uses_owners_connection_and_preserves_rollback(self):
+        self.up(state="offline")
+        with sqlite3.connect(":memory:") as owner:
+            self.addCleanup(owner.close)
+            owner.execute(
+                "ATTACH DATABASE ? AS schedule", (str(self.home / "scheduler05.sqlite3"),)
+            )
+            owner.execute("CREATE TABLE presence(target,state,expires)")
+            owner.execute("UPDATE schedule.presence SET state='online' WHERE target='A'")
+            with patch("pull05.scheduler.time.time", return_value=69):
+                self.assertTrue(attached_online(owner, "A"))
+                self.assertTrue(owner.in_transaction)
+                self.assertFalse(is_online(self.q.read_presence("A")))
+                owner.rollback()
+                self.assertFalse(attached_online(owner, "A"))
 
     def test_event_identity_covers_destination_scope_and_original_due(self):
         event = self.add(trigger="timer", due=20)

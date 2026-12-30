@@ -219,7 +219,13 @@ class ExecutionPackageTests(TestCase):
             shutil.copyfile(packages.CODE_ROOT / name, path)
         with patch.object(packages, "CODE_ROOT", root):
             packages.bind(Edition(), {})
-            for name in ("pull05/broker.py", "pull05/material.py", "pull05/publication.py"):
+            for name in (
+                "pull05/broker.py",
+                "pull05/material.py",
+                "pull05/publication.py",
+                "pull05/bridge.py",
+                "pull05/scheduler.py",
+            ):
                 path = root / name
                 with self.subTest(dependency=name):
                     try:
