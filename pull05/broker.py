@@ -411,6 +411,27 @@ class Broker:
         release(self, m)
         self.log("revoked", reason=reason, generation=m["generation"])
 
+    def interrupted_submission(self, m: dict, turn: str | None) -> bool:
+        """Identify a previously applied stop, never a substitute for the tool receipt."""
+        stop = m.get("stop", {})
+        if not turn or m.get("held") != "submitted" or stop.get("generation") != m["generation"]:
+            return False
+        if stop.get("reason") == "native_interrupt":
+            return stop["proof"].get("turn") == turn
+        # A later manual pause replaces last_stop, but cannot undo the native stop.
+        # Reuse the existing event-local log so already paused orders need no migration.
+        if (
+            stop.get("reason") != "manual_hold"
+            or not self.seed.get("definition05", {}).get("same_session")
+            or m.get("native_link", {}).get("turn") != turn
+            or m.get("watch", {}).get("turn") != turn
+        ):
+            return False
+        evidence = self.stop_evidence()
+        return evidence["generation"] == m["generation"] and any(
+            s["applied"] and s["turn"] == turn for s in evidence["signals"]
+        )
+
     def native_stop(self, thread, generation, proof):
         with self.transaction() as m:
             require(thread == m["thread"] and generation == m["generation"], "过期会话或代次")
@@ -450,12 +471,7 @@ class Broker:
                 self.log("interrupted_before_claim", turn=proof["turn"], generation=generation)
             if w.get("channel"):
                 require(w.get("turn") == proof["turn"], "信号与领取轮次不符")
-            if (
-                m["phase"] != "paused"
-                and m.get("held") == "submitted"
-                and m.get("stop", {}).get("generation") == generation
-                and m["stop"]["proof"].get("turn") == proof["turn"]
-            ):
+            if m["phase"] != "paused" and self.interrupted_submission(m, proof["turn"]):
                 return (
                     False  # Already handled and explicitly resumed for receipt verification only.
                 )

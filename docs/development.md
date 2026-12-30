@@ -14,6 +14,7 @@
 | 增加可选业务和流程 | [业务注册表](../jobs/registry.py)、[定义样例](../extensions/business05)、[定义校验](../pull05/plan.py) | `test_plan05` |
 | 单批译校可选 Skill | [草稿与阶段入口](../packages/project-translation/README.md#可选-skill-调度)、[按事件授权与宿主凭据](../pull05/skills.py)、[确认预算](../pull05/material.py) | `test_translation_skills05`、`test_translation_versions05`、`test_project_translation05` |
 | 同会话连续多批 | [独立扩展与复核方法](../packages/project-translation/README.md#同一会话连续多批)、[阶段授权](../pull05/plan.py)、[前序与排队](../pull05/relay.py)、[追踪](../pull05/bridge.py) | `test_translation_series05`、`test_edition_restart05` |
+| 连续批中途纠正与恢复 | [分阶段复核](../packages/project-translation/README.md#在途暂停纠正与恢复)、[许可和停止记录](../pull05/broker.py)、[候选对账](../pull05/bridge.py)、[兼容映射](../pull05/runtime_compat.py) | `test_translation_recovery05`、`test_bridge05`、`test_correction05` |
 | 纠正、旧稿和重领 | [纠正协议](../pull05/correction.py)、[迁移](../pull05/transfer.py) | `test_correction05`、`test_broker05`、`test_transfer05` |
 | 译校包、授权与后继 | [登记](../jobs/edition/releases.py)、[清单](../extensions/book-translation/1.0.0/manifest.json)、[解析](../pull05/packages.py) | `test_job_registry05`、`test_execution_package05`、[独立版本对照](revision05.md#独立对照) |
 | 跨批疑点与镜像 | [复核](../jobs/edition/review.py)、[原路径](../jobs/edition/inplace.py) | `test_issue_review05`、`test_edition_inplace05` |

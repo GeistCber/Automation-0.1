@@ -174,23 +174,18 @@ def check_active(b, m):
     require(link.get("turn") == turn, "在途轮次变化")
 
 
-def _retained(m, link):
-    stop = m.get("stop", {})
+def _retained(b, m, link):
     return (
-        m.get("held") == "submitted"
-        and m["phase"] in ("submitted", "checking")
+        m["phase"] in ("submitted", "checking")
         and m.get("candidate")
         and not m.get("lease")
-        and stop.get("reason") == "native_interrupt"
-        and stop.get("generation") == m["generation"]
-        and link.get("turn")
-        and stop["proof"]["turn"] == link["turn"]
+        and b.interrupted_submission(m, link.get("turn"))
     )
 
 
 def check_answer(b, m):
     link, prompt = _bound(b, m)
-    reader = native_proof.interrupted_receipt if _retained(m, link) else native_proof.observe
+    reader = native_proof.interrupted_receipt if _retained(b, m, link) else native_proof.observe
     turn = reader(link, prompt, m["candidate"])
     require(turn == link.get("turn"), "候选不属于当前轮次")
     return turn
@@ -206,7 +201,7 @@ def reconcile(home, event):
                 b.output.compare_and_record(b)
             return {"status": m["phase"], "event": event}
         link, prompt = _bound(b, m)
-        retained = _retained(m, link)
+        retained = _retained(b, m, link)
         if m["host"] == "codex" and not retained:
             turn = native_proof.interruption(link, prompt)
             if turn:

@@ -26,6 +26,8 @@
 
 **同一会话连续译校**　从工程副本根目录运行 `python -B -S -X utf8 -m verification.translation_series05`。验证器自建临时安装和合成书稿，分别模拟 Codex、反重力在各自的同一会话连续三批。每批经过领取、确认、收存、复核、模拟决定及副本台账合入，跨进程重开后再取后继。命令不启动宿主。首次打开仍使用上表的默认离线配置。旧单批和原双宿主计划无需修改。参见[授权、材料和接续](packages/project-translation/README.md#同一会话连续多批)。
 
+**连续批中途暂停**　运行 `python -B -S -X utf8 -m verification.translation_recovery05`，在同一合成会话的第二批先纠正、确认并中断，再于收存后中断。预期三批领取次数为 `[1, 2, 1]`。已收存的候选只恢复核验，缺原轮次凭据时保留现场。参见[暂停点、恢复条件和反例](packages/project-translation/README.md#在途暂停纠正与恢复)。
+
 **建单失败与材料预算**　工作单通过完整材料预检和数据库自检后才发布。超限请保留原事件，先读[字节预算、暂停与恢复](docs/budget05.md)。只有满足条件的未建单首批可通过 `retry-budget` 显式绑定更高上限。不要删除历史库、缩短术语或换事件重发。
 
 **单批译校接入**　[可安装源码与离线复核](packages/project-translation/README.md)使用独立业务名 `project-translation`。运行 `python -B -S -X utf8 -m unittest -v verification.test_project_translation05` 在临时副本验证装载、取材和收件。默认不登记，不派发到原窗。

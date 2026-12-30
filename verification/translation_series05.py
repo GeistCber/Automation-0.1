@@ -83,10 +83,8 @@ def _queue(home, d, host, transcript):
     return event
 
 
-def _submit(home, d, event, host, transcript):
-    from pull05 import bridge, relay, scheduler
-    from pull05.broker import Broker
-    from pull05.exercise import receive
+def _prepare(home, d, event):
+    from pull05 import relay, scheduler
 
     check = TestCase()
     adapter, frozen, parent = relay.sequence_inputs(home, event)
@@ -109,15 +107,36 @@ def _submit(home, d, event, host, transcript):
         prior.extend(candidate(n)["paragraphs"])
     context = parts["context"].decode().split("{", 1)[1]
     check.assertEqual(json.loads("{" + context)["previous"], prior[-3:])
+    return row, parent, prior
+
+
+def _notify(home, event, host, transcript, generation=1):
+    from pull05 import bridge
+
     args = dict(source=sim.SOURCE) if host == "codex" else {}
     packet = bridge.pump(home, host, sim.TARGET, expected=event, **args)
-    check.assertEqual(packet["event"], event)
-    step = 10 + 4 * i
+    require(packet["event"] == event, "投递目标事件不符")
     if host == "codex":
         append(transcript, sim.event("task_started"), sim.message(packet["message"]))
-    else:
-        prompt = bridge.consume(home, sim.TARGET, f"native/{event}/1")
-        append(transcript, sim.ag_message(step, prompt), sim.ag_call(step + 1))
+        return None
+    # A resumed generation consumes additional steps in the same transcript.
+    step = json.loads(transcript.read_bytes().splitlines()[-1])["step_index"] + 1
+    prompt = bridge.consume(home, sim.TARGET, f"native/{event}/{generation}")
+    append(transcript, sim.ag_message(step, prompt), sim.ag_call(step + 1))
+    return step
+
+
+def _submit(home, d, event, host, transcript):
+    from pull05 import relay
+    from pull05.broker import Broker
+    from pull05.exercise import receive
+
+    check = TestCase()
+    row, parent, prior = _prepare(home, d, event)
+    i = row["payload"]["stage"]
+    batch = d["sequence"][i]["scope"][0]["batch"]
+    folder = home / "batches" / batch
+    step = _notify(home, event, host, transcript)
     with closing(Broker(home, event)) as b:
         token, confirm = receive(b)
         reply = confirm()
@@ -208,6 +227,10 @@ def _action(home, packet, transcript):
     event = packet["event"]
     if op == "submit":
         return _submit(home, d, event, host, transcript)
+    if op == "recovery":
+        from verification.translation_recovery05 import step
+
+        return step(home, event, host, transcript, packet)
     if op in ("approve", "reject"):
         return _decide(home, event, op, d)
     if op == "finish":

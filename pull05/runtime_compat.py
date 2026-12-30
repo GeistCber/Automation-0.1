@@ -50,7 +50,21 @@ CONTINUATIONS = {
 }
 
 
+# Both native stop deduplication and reconciliation must recognize the same receipt.
+INTERRUPTED_SUBMISSIONS = {
+    "pull05/bridge.py": "bdeeed1a5541175a822ba1a939938451d018d7be0d0b70f8b2c365db09951870",
+    "pull05/broker.py": "da10b64f9fe11cd4998d3cc4ee810e6094bebdc3eb3f413b233c3b5d0ba9c890",
+}
+
+
 def installed_code(code):
     if digest(code) == ORIGINAL_CODE:
-        return {**code, **ADMISSION, **SCHEDULER_READS, **STAGE_INPUTS, **CONTINUATIONS}
+        return {
+            **code,
+            **ADMISSION,
+            **SCHEDULER_READS,
+            **STAGE_INPUTS,
+            **CONTINUATIONS,
+            **INTERRUPTED_SUBMISSIONS,
+        }
     return code
