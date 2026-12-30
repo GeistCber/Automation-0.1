@@ -1,0 +1,20 @@
+{
+  "profile": "redacted-formal",
+  "sources": {
+    "project": "书稿续译说明.md",
+    "formal": "工具/自动续译提示词.md",
+    "supplement": "书目/自动续译附加指令.md",
+    "auxiliary": "GPT 暂时接手/默认续译提示词.md",
+    "handover": "任务交接.md",
+    "catalog": "书目与进度.md",
+    "auxiliary_index": "GPT 暂时接手/索引.md"
+  },
+  "rules": ["supplement", "formal", "auxiliary_index"],
+  "context": ["handover", "project"],
+  "previous": 3,
+  "max_pages": 25,
+  "max_paragraphs": 64,
+  "input_bytes": 4194304,
+  "reading_bytes": 262144,
+  "candidate_bytes": 65536
+}

@@ -26,6 +26,8 @@
 
 **建单失败与材料预算**　工作单通过完整材料预检和数据库自检后才发布。超限请保留原事件，先读[字节预算、暂停与恢复](docs/budget05.md)。只有满足条件的未建单首批可通过 `retry-budget` 显式绑定更高上限。不要删除历史库、缩短术语或换事件重发。
 
+**单批译校接入**　[可安装源码与离线复核](packages/project-translation/README.md)使用独立业务名 `project-translation`。运行 `python -B -S -X utf8 -m unittest -v verification.test_project_translation05` 在临时副本验证装载、取材和收件。默认不登记，不派发到原窗。
+
 **历史末批回放**　[§83 到 §104 的临时镜像对照](docs/chapter05.md)检查历史候选经过本地队列后，书稿、DOCX 和 EPUB 内容是否保持一致。需要单独提供已核对的历史文件。默认启动不会访问任何书库或宿主。
 
 当前操作与验收记录见 [docs](docs)，早期译校配置和只读快照见 [config/translation](config/translation)。这些配置和本机实例的数据库分别保存。

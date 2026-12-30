@@ -1,0 +1,18 @@
+{
+  "id": "formal-batch", "version": 1, "start": "prepare",
+  "states": {
+    "prepare": {"label":"核对冻结范围、前文及附件","action":"formal.prepare"},
+    "candidate": {"label":"按底本提交单批译校候选","action":"formal.translate"},
+    "verify": {"label":"核验原窗、材料和候选","action":"formal.verify"},
+    "human": {"label":"等待人工复核","action":"human.review"},
+    "accepted": {"label":"接受候选","final":true},
+    "rejected": {"label":"退回候选","final":true}
+  },
+  "edges": [
+    {"id":"ready","from":"prepare","on":"prepared","to":"candidate"},
+    {"id":"submit","from":"candidate","on":"submitted","to":"verify"},
+    {"id":"check","from":"verify","on":"verified","to":"human"},
+    {"id":"accept","from":"human","on":"decided","if":{"decision":"approve"},"to":"accepted"},
+    {"id":"reject","from":"human","on":"decided","if":{"decision":"reject"},"to":"rejected"}
+  ]
+}
