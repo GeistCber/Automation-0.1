@@ -1,5 +1,7 @@
 # Automation 0.5　原生会话领取原型
 
+**开发前必读**　[项目指令](AGENTS.md) · [开发纲领](docs/开发纲领.md) · [续接记录](docs/续接.md)。在 0.5 上继续，原翻译项目只以隔离副本接入。
+
 **[实测与 A01–A09 验收表](docs/原生会话0.5.md)** · **[启动、绑定和操作说明](docs/运行手册0.5.md)** · [开发与验证](docs/development.md) · [统一工作区](AutomationKernel.code-workspace)
 
 ## 首次运行
