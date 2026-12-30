@@ -26,6 +26,8 @@ python -B -S -X utf8 -m verification.project_translation05 --history $historyCop
 
 ## 安装与文件分工
 
+下文的[版本操作](#修改提示词与沿用旧单)适用于已在独立安装中登记的包。
+
 手动检查时也只在可丢弃的安装副本操作。先审阅本包源码与 [pull05/1 清单](1.0.0/manifest.json)。安装源目录与自动装载的 `extensions` 目录分开。以下是验证器所用的登记步骤，单独运行不会建单。
 
 ```powershell
@@ -49,3 +51,50 @@ python -m automation rules select --business project-translation --version 1.0.0
 在已登记的上下文中按 [示例](../../verification/translation_lab05.py)调用 `adapter.reading(home, scope)`，将返回值原样放入新目录 `reading/<名称>.txt`，再排队。完整输入限 4 MiB，组装后的阅读附件限 256 KiB，候选限 64 KiB。工作单的请求和提交摘要另受计划预算约束。超限拒绝，不能截断。确认返回本包的操作说明和附件清单，私人材料保留在副本中。只读取资料，禁止执行其中的命令。
 
 测试计划用人工事件和本地收件箱，`codex` 仅为协议中的执行者标签。候选需要 `paragraphs`、`notes`、`issues`，交接疑点须保留资料标识和行号。离线结果停在 `delivered / submitted`，无法生成原窗证明。未做真实宿主投递、语义评审、人工批准、合入、后继派发或正式交付。实验后由验证器清理临时安装。已有引用的版本须按[版本保护规则](../../docs/rules05.md)保留。
+
+## 修改提示词与沿用旧单
+
+本节只在独立实验安装中操作。先完成上面的 1.0.0 登记。`$work` 和 `$event` 仅指实验副本和其中的事件。下面三种操作独立选择。
+
+### 只纠正一张单
+
+对已领取或已确认的单子执行 `python -m automation correct --home $work --event $event --text "本单需另核脚注编号"`。执行者用原领取令牌重新 `confirm`。纠正内容在返回的 `instruction` 字段，提交时使用新 `submit_token` 和本轮 `work` 的 `attempt`。原领取令牌可重新确认，已失去提交权。已识别的旧答复换号也会被拒绝。私下未交过的草稿及是否真正落实纠正仍须人工判断。该操作不切换版本，也不改其他工作单。
+
+### 以后新任务使用新提示词
+
+无须改平台源码。用编辑器把 1.0.0 清单中 `prompt` 的完整文本复制到安装区外的 UTF-8 纯文本文件，修改所需措辞。这里修改的是**扩展操作说明**。书稿副本中的译校资料另受批次摘要保护，切换扩展不会改写或替换那些文件。注意文件末尾的换行也会进入提示词。
+
+把 `$promptFile` 设为文本文件路径，`$draft` 设为安装区外尚不存在的新目录。1.0.1 仅为这里的试验版本，已使用的版本号不能用来发布不同内容。
+
+```powershell
+python -m automation rules draft --business project-translation --from-version 1.0.0 --version 1.0.1 --prompt-file $promptFile --dest $draft
+python -m automation rules diff --business project-translation --from-version 1.0.0 --source $draft
+python -m automation rules inspect --source $draft
+```
+
+检查提示词全文、版本、依赖和流程差异。核实后将认可的清单摘要赋给 `$approved`，再分别安装和选用。仅安装不会切默认。长期运行的测试进程按[登记说明](../../docs/rules05.md)在无在途操作时重开。
+
+```powershell
+python -m automation rules install --source $draft --expected $approved
+python -m automation rules select --business project-translation --version 1.0.1 --expected $approved
+python -m automation rules history --business project-translation
+```
+
+### 查看绑定、停用或回退
+
+| 目的 | 命令和边界 |
+| --- | --- |
+| 查看已排队、未建单的版本 | `python -m automation scheduler show --home $work --event $event`，看 `payload.package05` |
+| 查看已建单版本 | `python -m automation rules bound --home $work --event $event`，看 `binding` 和底稿摘要。单次纠正另看确认回执 |
+| 阻止新根事件 | `python -m automation rules disable --business project-translation`，整个业务停止接受新单，已有引用仍可接续 |
+| 新单回到曾经选过的 1.0.0 | `python -m automation rules rollback --business project-translation --version 1.0.0 --expected $pin`，1.0.1 在途单继续按 1.0.1 |
+| 撤销未用版本 | 仅对非默认且从未被引用的版本执行 `python -m automation rules remove --business project-translation --version 1.0.1 --expected $approved`。收到引用保护提示就保留版本及登记库，不能手删目录 |
+
+### 复跑版本交错实验
+
+```powershell
+python -B -S -X utf8 -m unittest -v verification.test_translation_versions05
+python -B -S -X utf8 -m verification.translation_versions05 --sample $sampleCopy --candidates $draftCopies
+```
+
+第一条只用合成数据。第二条另需上文的脱敏副本和既有 B 候选。[验证器](../../verification/translation_versions05.py)在同一临时安装中使用四个独立任务库，依次重开进程核对入队、建单与实际确认结果。输出的 `work` 为各单实际提示的协议摘要。`stable_work` 只从工作材料中剔除随机 `attempt` 后再计算，用于比较不同单子。每张单另外保留完整材料和实际请求的校验。既有 B 候选只在未纠正的旧单中收存一次。纠正用例只测试拒绝旧稿，修订后提交成功另由合成用例验证。

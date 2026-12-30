@@ -140,10 +140,8 @@ def _guard(home):
     return patch.object(review03, "Path", private_path)
 
 
-def _open(home, packet):
-    from jobs.registry import adapter_for
-    from pull05 import packages, plan, relay, scheduler
-    from pull05.exercise import FIRST
+def _definition(packet):
+    from pull05 import plan
 
     definition = plan.check(packet["plan"])
     require(
@@ -154,15 +152,25 @@ def _open(home, packet):
         and definition["flow"] is None,
         "只允许独立的离线收件计划",
     )
-    adapter = adapter_for(NAME)
-    pin = packages.bind(adapter, plan.rules_for(definition))
-    require(pin["digest"] == EXPECTED, "装载的版本不符")
+    return definition
+
+
+def _schedule(home, definition, adapter):
+    from pull05 import plan, relay
+    from pull05.exercise import FIRST
+
     parts = adapter.reading(home, definition["scope"])
     for name, raw in parts.items():
         exclusive(home / "reading" / (name + ".txt"), raw)
     plan.install(home, definition)
     plan.bind(home, "codex", FIRST, home)
-    event = relay.schedule(home, "offline", definition["name"], "codex", FIRST, "manual")
+    return relay.schedule(home, "offline", definition["name"], "codex", FIRST, "manual")
+
+
+def _deliver(home, event, pin):
+    from pull05 import relay, scheduler
+    from pull05.exercise import FIRST
+
     with scheduler.Scheduler(home) as queue:
         queue.presence(FIRST, "online", ttl=300)
         payload = queue.get(event)["payload"]
@@ -171,6 +179,18 @@ def _open(home, packet):
     result = relay.deliver(home, event, None)
     require(result["delivery"]["status"] == "mailbox", "离线收件箱未收到")
     return dict(event=event, plan=payload["plan"], pin=pin, flow=payload["flow_hash"])
+
+
+def _open(home, packet):
+    from jobs.registry import adapter_for
+    from pull05 import packages, plan
+
+    definition = _definition(packet)
+    adapter = adapter_for(NAME)
+    pin = packages.bind(adapter, plan.rules_for(definition))
+    require(pin["digest"] == EXPECTED, "装载的版本不符")
+    event = _schedule(home, definition, adapter)
+    return _deliver(home, event, pin)
 
 
 def _operation(home, packet):
@@ -198,6 +218,8 @@ def _operation(home, packet):
             b.audit()
             return dict(
                 token=token,
+                ack=b.meta()["ack"],
+                instruction=reply["instruction"],
                 source=source,
                 work=digest(reply["work"]),
                 view=digest(view),
