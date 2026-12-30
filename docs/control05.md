@@ -4,7 +4,7 @@
 
 ## 哪些内容随项目走
 
-按[纲领第 3 章](开发纲领.md#第三章-翻译工作流与复用机制)区分方案、实例和本机绑定。以下是操作边界。跨书纯配置复用和统一的项目只读预览仍须按[开发路线](开发路线.md)验证。下文盘点命令只演示现有运行协议。
+按[纲领第 3 章](开发纲领.md#第三章-翻译工作流与复用机制)区分方案、实例和本机绑定。以下是操作边界。跨书纯配置复用仍须按[开发路线](开发路线.md)验证。下文盘点命令只演示现有运行协议。
 
 ### 新建另一部书
 
@@ -43,6 +43,42 @@ python -B -X utf8 automation05.py report --home $lab --event $event
 本例的 `$route` 是新生成的本地进程绑定，不对应任何聊天。工作单的两项差异应为 A01 −2 和 B02 +3。账面数和实盘数保留原样。监听器最多等待指定秒数，找到一项就处理并退出。重启后发现该项已有结果时只核对结果。执行中断且尚未收存时，先对账，避免重复计算。
 
 另建空目录重跑并将 `--mode invoke` 改成 `--mode pull`，可以看到同一张流程图、同一个计算函数的两种交付。前者由协调端把限定材料通过标准输入传给固定的独立 Python 进程，后者由盘点工作进程领取并计算。两者都绑定 `local-count`，留存本机执行回执 `worker_checked`。本地程序仅支持固定的逐项减法，不理解任意自然语言纠正。修改规则后需要新的授权和验证。
+
+## 翻译项目只读预览
+
+在新会话中，先查证据，再决定是否需要人处理。只允许明确核准的本机静止副本，路径用绝对路径。先确认项目副本和工作区副本各自的来源，不能把原书库、正式任务、现有客户端目录、映射盘或链接当副本。不要边运行边预览。
+
+```powershell
+python -B -S -X utf8 -m automation preview --project "$project" --home "$work"
+python -B -S -X utf8 automation05.py preview --project "$project"
+```
+
+- `--project` 指向包含 `checkpoint.json` 的项目副本。预览只读现有记录，不生成断点。缺断点时报告缺证，不能从最大段号逆推。
+- `--historical` 专用于与[历史断点](../config/translation/checkpoint.json)逐项匹配的隔离档案，显式使用随程序提供的历史断点和索引摘要。该选项不适用于已有新进度的书稿。
+- `--home` 可指向配套的独立 `project-translation` 调度工作区副本。两处书稿、底本的原始字节摘要须相同。省略时 `work_copy_supplied=false`，空的 `orders` 只说明没有检查 0.5 工作单。旧单无需补字段、重新入队或重新安装包。
+- 查看合成数据用[隔离复核](development.md#复核翻译项目只读预览)。验证器准备模拟任务。上述两个产品入口只返回 JSON，不注册扩展、不连接宿主、不登记运行记录、不建单、不执行回执中的动作。
+
+### 断点与证据
+
+沿用历史断点的项目、三线和相对引用结构。当前支持 `book.json` 单章节游标、合并台账及 DOCX、PDF、章节表这套增量编译记录。其他模板、跨章差额和整卷完成不能从这一组字段推断。
+
+| 信息 | 记录与核对方式 |
+| --- | --- |
+| 项目及权限 | `instance_id`、`definition`、`definition_revision`、`revision`、`domain.work` 和可选的 `domain.volume`。要求 `control.mode=preview`，只显示授权或占用是否有记录。结合 `stop.observed` 与 `last_attempt.verify_before_replay` 核对停因。 |
+| 来源 | `refs` 按角色保存用斜线分隔的副本内相对路径，`file_sha256` 按相同角色保存文件原始字节摘要。队列也可沿用 `queue_observation.snapshot_queue_sha256`。正文、游标和术语的结构摘要沿用[历史规范](../jobs/edition/snapshot.py)。 |
+| 正式翻译 | `domain.formal` 给出底本、章节、段数、正文、游标和术语摘要。对照 `book`、`source`、`queue` 与 `ledger`。书稿内底本用逻辑标识时另给 `source_id`。用 `last_confirmed.task_id` 与 `last_merge_id` 定位原记录。可选的 `approval` 须对上批准决定、合入标识和候选摘要，否则批准位置保留未知。 |
+| 交付 | 核对 `compile_record` 的书稿和底本输入、`docx`、`pdf`、`chapter_table` 的文件名和字节摘要，以及 `handover` 原件。若编译使用旧稿，`delivery_book` 须是对应的旧稿副本，且正文为同章当前稿的完整前缀。找不到依据时不报具体缺口。 |
+| 辅助翻译 | `domain.auxiliary` 中的 `candidate_id` 指向对应批次，逐页核对 `candidate_pages`、`aux_index` 和 `aux_pages`。提供 `aux_total` 时核对总索引。分册自报末端与本次命中的页码分别展示。 |
+| 深度核校 | `domain.deep_review.evidence_refs` 列出报告角色。核对 `target`、`accepted_ranges`、`rule_versions`、`unresolved` 与底本摘要。无报告则核校范围未知。辅助稿和核校记录均不推进正式游标。 |
+| 独立译校工作区 | 查原调度事件、冻结定义、工作流、包版本、批次清单、范围、预算及后继决定。已建单另查运行日志、原提示词与实际工作摘要、可选 Skill、纠正、暂停、候选和副本合入回执。未建单只显示已冻结的信息。 |
+
+可从[合成样本](../verification/preview_project05.py)的 `fixture` 查看字段和摘要如何对应。工作区只读取静止的 SQLite 文件。出现 `-wal`、`-shm` 或 `-journal` 时拒绝使用该库，不清理旁文件。
+
+### 报告读法
+
+1. 先看 `status`、`issues` 和 `next_check`。冲突为 `conflict`，先按来源对账。缺证为 `incomplete`，未知值显示为 `null`。已核对的范围显示为 `observed`。三种情况的 `execution_authorized` 均为假。命令成功返回只表示已生成报告。
+2. 用 `project`、`queue`、`tracks` 和 `orders` 查范围与状态。正式线的 `approved_through`、`merged_through`、`delivered_through` 分别表示批准、合入和有编译产物证据的位置。`delivery_gap` 是含首尾的待核范围，空数组表示本章这两处一致。该判断不能证明版式、语义、真实交付或项目结案。
+3. `submitted` 表示已收存，`review` 表示待人工复核，`copy_receipt` 仅对应副本台账。已暂停和未确认的动作保留原单。用 `sources`、`evidence`、`work_evidence` 及事件标识查回文件和原记录。不要把报告里的文件名或疑点作为可执行指令。
 
 ## 现有定义和存储位置
 

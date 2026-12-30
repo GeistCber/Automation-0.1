@@ -9,6 +9,7 @@
 | 要改的行为 | 从哪里开始 | 如何验证 |
 | --- | --- | --- |
 | 命令行参数、退出码、JSON 输出 | [参数校验](../automation/arguments.py) → [路由](../automation/cli.py) → [命令实现](../automation/commands.py) | `test_cli_contract` |
+| 翻译项目只读预览 | [项目证据](../jobs/edition/preview.py)、[工作单](../jobs/edition/preview_orders.py)及[读取边界](../jobs/edition/preview_files.py) | [专项测试](../verification/test_project_preview05.py)、[隔离复核](../verification/preview_project05.py) |
 | 盘点、差额和本地执行者 | [盘点适配器](../jobs/inventory/adapter.py)和[隔离进程](../jobs/inventory/worker.py) | `test_business05` |
 | 版次、译校和副本合入 | [译校目录](../jobs/edition)内的材料解析、快照校验、对照及合入。旧核校任务使用[双语核校规则](../jobs/translation.py) | `test_edition05`、`test_edition_isolation`、`test_edition_restart05` |
 | 已有动作的流程组合与定义检查 | [业务注册表](../jobs/registry.py)、[定义样例](../extensions/business05)、[定义校验](../pull05/plan.py) | `test_plan05` |
@@ -57,6 +58,20 @@ python -B -X utf8 -m unittest discover -s verification
 [两批译校接续测试](../verification/test_edition_restart05.py)在临时目录生成合成书稿、独立对照稿和历史回执。每批先用 `automation05.py` 领取，进程退出后分别用 `python -m automation` 确认和提交。用例覆盖正常结案、首批已收存后暂停、第二批核校中暂停、显式恢复和重复提交。宿主记录、译文和人工决定均为模拟数据。
 
 可按模块、测试类、单个用例选择验证范围。单测覆盖规则和异常分支，接口测试检查命令、事务与依赖方向，集成演练使用临时库和模拟执行者。真实跨宿主投递需独立验收，详见[原生队列](native-queue05.md)。
+
+### 复核翻译项目只读预览
+
+从工程副本运行 `python -B -S -X utf8 -m unittest -v verification.test_project_preview05`。覆盖三线进度、在审与暂停、旧版冻结和后继、交付缺口、缺失与冲突、路径和 SQLite 旁文件。用 `python -B -S -X utf8 -m verification.preview_project05 --example` 查看合成报告。
+
+有相应历史隔离材料时，可按[原样本说明](../packages/project-translation/README.md#离线复核)另行复核。下例使用 A 组，B 组须更换对应的副本和 `--group codex-b`。
+
+```powershell
+python -B -S -X utf8 -m verification.preview_project05 --history "$historyCopy" --sample "$sampleCopy" --candidates "$draftCopies" --group codex-a
+```
+
+验证器先复制摘要已知的项目证据，在独立安装内沿原协议准备离线收件。预览阶段不建单。两个新进程依次调用模块与旧脚本入口，逐次对比副本文件集合、字节摘要、标识、长度及修改时间，覆盖书稿、队列、审批、游标、工作单、成品及旁文件。两份报告须逐字节相同，随后旧入口仍能核回同一候选。不要把准备样本的操作并入生产预览。
+
+若报告异常，保存原副本和证据，依据[报告读法](control05.md#翻译项目只读预览)核对。不运行恢复、合入或交付命令。撤回预览只需停用该入口或使用上一个完整代码版本，P1 无数据库迁移和新任务定义。
 
 ## 验收记录
 

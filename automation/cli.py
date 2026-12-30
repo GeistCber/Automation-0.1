@@ -23,6 +23,11 @@ HOST_SCRIPT = Path(__file__).resolve().parents[1] / "automation05.py"
 def main(argv: list[str] | None = None):
     """Dispatch one command. With no arguments only an offline demo is run."""
     args = sys.argv[1:] if argv is None else argv
+    if args[:1] == ["preview"]:
+        # Preview must not register plugins or bootstrap any runtime databases.
+        from jobs.edition.preview import main as preview
+
+        return preview(args[1:])
     if args[:1] == ["rules"]:
         from .rules import main as rules
 
