@@ -180,7 +180,7 @@ def _submit(home, d, event, host, transcript):
     return dict(batch=batch, prefix=source["prefix"], candidate=result["candidate"])
 
 
-def _decide(home, event, choice, definition):
+def _decide(home, event, choice, definition, *, decision_only=False):
     """Simulate an operator only on the fixed, synthetic fixture in this test module."""
     from pull05 import bridge, ownership, relay
     from pull05.broker import Broker
@@ -190,7 +190,7 @@ def _decide(home, event, choice, definition):
         m = b.meta()
         check.assertEqual(b.seed["definition05"], definition)
         check.assertEqual(m["thread"], sim.TARGET)
-        check.assertEqual(m["phase"], "submitted")
+        check.assertEqual(m["phase"], "review" if decision_only else "submitted")
         batches = [s["scope"][0]["batch"] for s in definition["sequence"]]
         check.assertEqual(batches, ["essay.P2-3", "essay.P4-5", "essay.P6-7"])
         index = batches.index(m["answer"]["batch"])
@@ -208,6 +208,8 @@ def _decide(home, event, choice, definition):
             return b.status()["phase"]
         with check.assertRaisesRegex(ValueError, "尚无合入"):
             relay.finish(home, event)
+        if decision_only:
+            return b.status()["phase"]
         record = ownership.merge(b, m["candidate"])
         check.assertEqual(record["status"], "merged")
         check.assertEqual(ownership.merge(b, m["candidate"])["status"], "duplicate")
@@ -231,8 +233,12 @@ def _action(home, packet, transcript):
         from verification.translation_recovery05 import step
 
         return step(home, event, host, transcript, packet)
+    if op == "fault":
+        from verification.translation_crash05 import checkpoint
+
+        return checkpoint(home, event, host, transcript, packet)
     if op in ("approve", "reject"):
-        return _decide(home, event, op, d)
+        return _decide(home, event, op, d, decision_only=packet.get("decision_only", False))
     if op == "finish":
         with TestCase().assertRaisesRegex(ValueError, "只能按定义"):
             relay.finish(home, event, "copy-audit")

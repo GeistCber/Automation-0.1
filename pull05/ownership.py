@@ -157,12 +157,25 @@ def result(b):
     m = b.meta()
     require(m.get("merged"), "尚无合入成果")
     row = b.sql.execute(
-        "SELECT receipt,body FROM stops.results WHERE scope=? AND event=?", (b.scope, m["event"])
+        "SELECT receipt,body,candidate FROM stops.results WHERE scope=? AND event=?",
+        (b.scope, m["event"]),
     ).fetchone()
     require(
         row and row[0] == m["merged"] and digest(json.loads(row[1])) == m["candidate"],
         "成果与回执不一致",
     )
+    if b.seed.get("definition05", {}).get("same_session"):
+        # finish can run in a new process without replaying merge's duplicate check.
+        state = b.rt.state()
+        facts = state["facts"]
+        require(
+            m["phase"] == state["mode"] == "closed"
+            and facts.get("decision") == "approve"
+            and facts.get("actor") == "operator"
+            and row[2] == m["candidate"] == facts.get("reviewed_hash")
+            and row[0] == digest([b.scope, m["event"], row[2], state["rev"]]),
+            "合入成果与批准回执不符，须对账",
+        )
     if b.output:
         b.output.check_written(b, m, row[0])
     return {"receipt": row[0], "answer": json.loads(row[1])}

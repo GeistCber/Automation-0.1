@@ -62,7 +62,7 @@ class Lab:
         )
         require(selected["default"] == VERSION and selected["digest"] == EXPECTED, "选择失败")
 
-    def _process(self, program, args, payload):
+    def _process(self, program, args, payload, *, expected_exit=0):
         keep = {"WINDIR", "SYSTEMROOT", "TEMP", "TMP", "PATH", "PATHEXT", "COMSPEC"}
         env = {k: v for k, v in os.environ.items() if k.upper() in keep}
         env.update(TMP=str(self.root), TEMP=str(self.root))
@@ -76,7 +76,14 @@ class Lab:
             timeout=60,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        require(p.returncode == 0, p.stderr.decode("utf-8", errors="replace")[-1400:])
+        require(
+            p.returncode == expected_exit,
+            f"验证进程退出码 {p.returncode}，预期 {expected_exit}。"
+            + p.stderr.decode("utf-8", errors="replace")[-1400:],
+        )
+        if expected_exit:
+            require(not p.stdout and not p.stderr, "异常退出前已产生回包或错误")
+            return None
         return json.loads(p.stdout)
 
     def rules(self, *args):

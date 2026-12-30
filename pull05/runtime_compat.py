@@ -57,6 +57,13 @@ INTERRUPTED_SUBMISSIONS = {
 }
 
 
+# Check the frozen queue during verification and the original approval before handoff.
+CRASH_RECOVERY = {
+    "pull05/broker.py": "64893765a7c95032c5a92f66bdbc475441b0fec7b50fbf300bc9e85cdb556a98",
+    "pull05/ownership.py": "9b859f47a76b367dd50c3cbf22d17d2ab37c63fea353ac421feed88038bd0c0d",
+}
+
+
 def installed_code(code):
     if digest(code) == ORIGINAL_CODE:
         return {
@@ -66,5 +73,6 @@ def installed_code(code):
             **STAGE_INPUTS,
             **CONTINUATIONS,
             **INTERRUPTED_SUBMISSIONS,
+            **CRASH_RECOVERY,
         }
     return code

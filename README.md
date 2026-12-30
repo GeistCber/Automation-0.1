@@ -28,6 +28,8 @@
 
 **连续批中途暂停**　运行 `python -B -S -X utf8 -m verification.translation_recovery05`，在同一合成会话的第二批先纠正、确认并中断，再于收存后中断。预期三批领取次数为 `[1, 2, 1]`。已收存的候选只恢复核验，缺原轮次凭据时保留现场。参见[暂停点、恢复条件和反例](packages/project-translation/README.md#在途暂停纠正与恢复)。
 
+**连续批异常退出**　运行 `python -B -S -X utf8 -m verification.translation_crash05`。验证器让临时子进程在第二批的八个位置直接退出，重开原库区分人工对账与安全重试。两端均使用合成会话。预期 `notifications` 为 `[1, 2, 1]`，第二次通知仅在明确恢复后产生。参见[异常退出后的对账](packages/project-translation/README.md#异常退出后的对账)。默认离线启动项不运行故障实验。
+
 **建单失败与材料预算**　工作单通过完整材料预检和数据库自检后才发布。超限请保留原事件，先读[字节预算、暂停与恢复](docs/budget05.md)。只有满足条件的未建单首批可通过 `retry-budget` 显式绑定更高上限。不要删除历史库、缩短术语或换事件重发。
 
 **单批译校接入**　[可安装源码与离线复核](packages/project-translation/README.md)使用独立业务名 `project-translation`。运行 `python -B -S -X utf8 -m unittest -v verification.test_project_translation05` 在临时副本验证装载、取材和收件。默认不登记，不派发到原窗。

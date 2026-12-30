@@ -600,6 +600,30 @@ class Broker:
                 self.log("notification", **result)
         return result
 
+    def _check_resume(self, m: dict, text: str) -> None:
+        """A manual pause can precede the first reconciliation after a lost response."""
+        link = m.get("native_link", {})
+        if link.get("unknown"):
+            require(text.strip(), "原生执行结果未知，须先对账并说明恢复依据")
+        reason = m.get("stop", {}).get("reason")
+        if reason == "reconcile_cancel":
+            require(text.strip(), "需核对无法唯一关联的取消信号，再说明恢复依据")
+        if (
+            self.seed.get("definition05", {}).get("same_session")
+            and reason == "manual_hold"
+            and link
+            and m["held"] in ("ready", "claimed", "confirmed")
+            and not text.strip()
+        ):
+            # A lost notification or a finished turn is ambiguous even when the
+            # supervisor did not run in time to persist native_result_unknown.
+            from pull05.bridge import check_active
+
+            try:
+                check_active(self, m)
+            except ValueError as exc:
+                raise ValueError("原轮次状态不明，须先对账并说明恢复依据") from exc
+
     def control(self, op: str, *, text="", host=None, thread=None):
         """Apply an operator pause, correction or resume under the binding transaction."""
         denied = None
@@ -623,10 +647,7 @@ class Broker:
                         not (host or thread) or (host, thread) == (m["host"], m["thread"]),
                         "原生队列恢复须保留已绑定的目标，不能改派",
                     )
-                if m.get("native_link", {}).get("unknown"):
-                    require(text.strip(), "原生执行结果未知，须先对账并说明恢复依据")
-                if m.get("stop", {}).get("reason") == "reconcile_cancel":
-                    require(text.strip(), "需核对无法唯一关联的取消信号，再说明恢复依据")
+                self._check_resume(m, text)
                 if m.get("stop"):
                     s = self.rt.state()
                     require(
@@ -1180,14 +1201,22 @@ class Broker:
             self.validate(m["answer"], m)
             self.adapter.check_ack(self.seed["fixed"]["handoff"], m["ack"])
             require(m["candidate"] == digest(m["answer"]), "候选变化")
-            if m["phase"] == "submitted":
-                native = self.seed.get("definition05", {}).get("native")
-                if native:
-                    from pull05.bridge import check_answer
+            definition = self.seed.get("definition05", {})
+            native = definition.get("native")
+            if native and (m["phase"] == "submitted" or definition.get("same_session")):
+                from pull05.bridge import check_answer
 
-                    self.check_schedule(m)
-                    require(check_answer(self, m) == turn, "未核对真实轮次和候选回执")
+                self.check_schedule(m)
+                require(check_answer(self, m) == turn, "未核对真实轮次和候选回执")
+                if m["phase"] == "submitted":
                     self.log("native_receipt_verified", turn=turn, candidate=m["candidate"])
+                else:
+                    records = self.sql.execute(
+                        "SELECT detail FROM delivery WHERE kind='native_receipt_verified'"
+                    ).fetchall()
+                    expected = encode(dict(turn=turn, candidate=m["candidate"]))
+                    require(records == [(expected,)], "原窗核验回执缺失或冲突，须对账")
+            if m["phase"] == "submitted":
                 if "skill" in self.rt.state()["facts"]["request"]:
                     require(native and "skill" in m, "Skill 未验证加载，离线候选仅收存")
                     m["skill_receipt"] = skills.observation(m, turn, skill_observer)
@@ -1233,6 +1262,8 @@ class Broker:
         )
         with self.transaction() as m:
             if m["phase"] == "checking":
+                if self.seed.get("definition05", {}).get("same_session"):
+                    self.check_schedule(m)
                 m["phase"] = "review"
                 m["notify"] = "delivered"
                 self.log("verified", candidate=m["candidate"])
