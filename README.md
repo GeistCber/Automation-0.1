@@ -1,8 +1,18 @@
-# Automation 0.5　原生会话领取原型
+# Automation 0.5 · 可复用的文本翻译自动化运行时
 
-**开发前必读**　[项目指令](AGENTS.md) · [开发纲领](docs/开发纲领.md) · [续接记录](docs/续接.md)。在 0.5 上继续，原翻译项目只以隔离副本接入。
+**当前实现阶段为原生会话领取原型。** 产品目标是让译者把一套译校与交付流程用于下一本书，并在重开项目或更换获准的 AI 宿主后，按项目保存的原文位置、翻译记忆和业务进度继续。
 
-**[实测与 A01–A09 验收表](docs/原生会话0.5.md)** · **[启动、绑定和操作说明](docs/运行手册0.5.md)** · [开发与验证](docs/development.md) · [统一工作区](AutomationKernel.code-workspace)
+**P0 已完成隔离验证，收尾基线为 `6d9dd8a`。下一项 P1「翻译项目只读预览」尚未启动。** 产品仍为 0.5。已有工作单与后继继续按原定义、版本和授权接续。
+
+| 从这里了解 | 目前能确认的范围 |
+| --- | --- |
+| [独立译校包](packages/project-translation/README.md) | 单批离线收存候选。预先指定的同章连续批可在合成会话中按计划同端执行或批间换端，逐批核验、模拟审批并记入副本台账。 |
+| [中断与恢复记录](docs/续接.md#p0-收尾与纲领切换) | 两个方向验证了进程中断后的对账、防重派和防重复合入。多进程同时争用仍须另验。 |
+| [历史成品对照](docs/chapter05.md)与[原窗实测矩阵](docs/原生会话0.5.md#a01a09-验收矩阵) | 各有对应版本、材料与端点。独立译校包仍须验证正式交付、跨章选批、整卷结案、换书复用以及真实宿主独立执行与换端。 |
+
+**开发入口**　[项目指令](AGENTS.md) · [开发纲领](docs/开发纲领.md) · [续接记录](docs/续接.md) · [开发路线与 A01–A09](docs/开发路线.md#验收对应表)
+
+**工程与操作**　[统一工作区](AutomationKernel.code-workspace) · [模块与依赖](docs/structure05.md) · [开发与验证](docs/development.md) · [方案与实例](docs/control05.md) · [启动与绑定](docs/运行手册0.5.md)
 
 ## 首次运行
 
@@ -14,9 +24,11 @@
 | 试跑完整盘点 | 第二个启动项，盘点副本全流程 | `python -B -X utf8 -m automation exercise` |
 | 运行离线测试 | 默认测试任务 | `python -B -X utf8 -m unittest discover -s verification` |
 
-默认演示使用临时库，输出中“重复事件合并”和“重启后未重发”均应为 `true`。上述命令无需登录或连接模型。真实原窗实验另需已登录的客户端和独立副本。
+默认演示使用临时库，输出中“重复事件合并”和“重启后未重发”均应为 `true`。盘点是运行机制的兼容样例，不产生译稿。上述命令无需登录或连接模型。仅在隔离副本验证，禁止指向原书库、正式队列或现有任务。真实原窗实验另需明确授权、已登录的专用客户端和独立副本。
 
 新命令统一从 [automation](automation) 进入。工作区和已登记的宿主可继续使用 [automation05.py](automation05.py)，两种入口调用同一套命令实现。修改业务逻辑、宿主消息或数据库操作时，先看[代码目录与测试对应表](docs/development.md#按改动找代码)。移动旧目录、升级或回退前，参阅[运行依赖与兼容边界](docs/structure05.md)。
+
+## 隔离副本中的操作与复核
 
 **中途纠正后**，用原领取令牌重新 `confirm`。提交时把返回的 `submit_token` 放进 `submit.token`，把本次 `work` 里的 `attempt` 原样带回答复。未纠正的工作单沿用原用法。详见[纠正、版本与恢复](docs/revision05.md)。
 
@@ -39,6 +51,10 @@
 **单批译校接入**　[可安装源码与离线复核](packages/project-translation/README.md)使用独立业务名 `project-translation`。运行 `python -B -S -X utf8 -m unittest -v verification.test_project_translation05` 在临时副本验证装载、取材和收件。默认不登记，不派发到原窗。
 
 **可选 Skill**　首次打开仍用上面的默认离线启动项。1.0.0 和未选 Skill 的新单保持原提示词。只有在[单批译校阶段显式选用并按事件授权](packages/project-translation/README.md#可选-skill-调度)后，`confirm` 才单独返回 `skill`。用 `python -B -S -X utf8 -m unittest -v verification.test_translation_skills05` 检查临时安装、领取、纠正、收件与模拟宿主凭据。未接入真实宿主加载记录时，`load` 为 `unverified`，候选停在收存阶段。
+
+## 历史样本与原窗记录
+
+本节保留各次实验当时的状态。历史待办和下文的早期预演不代表当前任务、授权或 P1 验收结果。
 
 **历史末批回放**　[§83 到 §104 的临时镜像对照](docs/chapter05.md)检查历史候选经过本地队列后，书稿、DOCX 和 EPUB 内容是否保持一致。需要单独提供已核对的历史文件。默认启动不会访问任何书库或宿主。
 
@@ -126,6 +142,8 @@ python -B -X utf8 main.py audit   --home "D:/Automation/内核实测-01"
 
 ## 封装什么，才能带走整套做法
 
+下表保留 0.1 的历史样本。换书只复用方法，同书重开才保留原项目的记忆和成果。本机路径、账号及授权按[当前控制说明](docs/control05.md#哪些内容随项目走)核对。
+
 | 需要带走的内容 | 在实例中如何表达 | 对应文件 |
 |---|---|---|
 | **工作形式** | 每分钟检查一次，每次至多一个批次。持续会话能复用就复用，轮换后靠断点继续。以项目时区计日 | [automation.json](config/translation/automation.json)、[translation.json](config/translation/translation.json) |
@@ -149,6 +167,8 @@ python -B -X utf8 main.py audit   --home "D:/Automation/内核实测-01"
 
 ## 你掌握的三项权力
 
+这是 0.1 的历史分类。0.5 的流程定义权、执行控制权、记忆管理权与版本管理权见[纲领 7.1](docs/开发纲领.md#71-用户的四项权力)。
+
 | 权力 | 你能够做什么 | 生效位置 |
 |---|---|---|
 | 运行权 | 选择哪个宿主来做、何时启用、跑单批或按时唤醒、何时撤销 | 本机启用记录和派发前检查。复制任务包不复制登录态，也不会自动开跑 |
@@ -164,9 +184,9 @@ python -B -X utf8 main.py audit   --home "D:/Automation/内核实测-01"
 ```powershell
 python -X utf8 -B verification/preview.py
 python -X utf8 -B verification/preview.py --cases
-python -X utf8 -B verification/preview.py --project "D:/书/哲学著作首版中译"
+python -X utf8 -B verification/preview.py --project "<经核准的独立项目副本>"
 ```
 
-第一条不需要书库，只展示历史断点和建议。第二条演算不同条件下的选择。第三条改用实际项目根目录，对照 28 个取样文件。它是严格的历史对照，书稿后来有正常进展也会报变化。此时应从新证据重建断点，不能退回旧文件来迎合样本。
+第一条不需要书库，只展示历史断点和建议。第二条演算不同条件下的选择。第三条只在经核准的独立副本中对照 28 个取样文件，不得使用原书库或其别名。它是严格的历史对照，书稿后来有正常进展也会报变化。此时应从新证据重建断点，不能退回旧文件来迎合样本。
 
 **包的边界。** 可携带的是内核、协议、业务样本和验证工具。继续现有实例时，需另行带走独立副本和已关闭的数据库，重新确认本机登录及运行环境。正式书稿的编译、WPS、反重力的调度和授权均不在本次实现范围。跨目录恢复已验证，尚未在第二台电脑或其他账号实跑。

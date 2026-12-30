@@ -1,6 +1,6 @@
 # 开发与验证
 
-动手前完整阅读[开发纲领](开发纲领.md)，再核对[续接记录](续接.md)和实际工作树。按 A01–A09 记录本次影响范围、对照结果与尚未验证的行为。
+按[项目指令](../AGENTS.md)完成阅读和工作树核对。从[开发路线](开发路线.md#验收对应表)找出当前阶段和 A01–A09 对应条款。这里维护工程方法、复核与回退要求。下面的程序命令只用于获准的工程验证，文档切换不执行这些命令。
 
 从仓库根目录运行 `python -B -X utf8 -m automation`。默认使用临时数据库，可以离线验证事件去重、延期和重启恢复。运行 `python -B -X utf8 -m automation exercise` 可检查盘点链路。真实宿主需要单独绑定，操作说明见[运行手册](运行手册0.5.md)。
 
@@ -11,7 +11,7 @@
 | 命令行参数、退出码、JSON 输出 | [参数校验](../automation/arguments.py) → [路由](../automation/cli.py) → [命令实现](../automation/commands.py) | `test_cli_contract` |
 | 盘点、差额和本地执行者 | [盘点适配器](../jobs/inventory/adapter.py)和[隔离进程](../jobs/inventory/worker.py) | `test_business05` |
 | 版次、译校和副本合入 | [译校目录](../jobs/edition)内的材料解析、快照校验、对照及合入。旧核校任务使用[双语核校规则](../jobs/translation.py) | `test_edition05`、`test_edition_isolation`、`test_edition_restart05` |
-| 增加可选业务和流程 | [业务注册表](../jobs/registry.py)、[定义样例](../extensions/business05)、[定义校验](../pull05/plan.py) | `test_plan05` |
+| 已有动作的流程组合与定义检查 | [业务注册表](../jobs/registry.py)、[定义样例](../extensions/business05)、[定义校验](../pull05/plan.py) | `test_plan05` |
 | 单批译校可选 Skill | [草稿与阶段入口](../packages/project-translation/README.md#可选-skill-调度)、[按事件授权与宿主凭据](../pull05/skills.py)、[确认预算](../pull05/material.py) | `test_translation_skills05`、`test_translation_versions05`、`test_project_translation05` |
 | 同会话连续多批 | [独立扩展与复核方法](../packages/project-translation/README.md#同一会话连续多批)、[阶段授权](../pull05/plan.py)、[前序与排队](../pull05/relay.py)、[追踪](../pull05/bridge.py) | `test_translation_series05`、`test_edition_restart05` |
 | 连续批中途纠正与恢复 | [分阶段复核](../packages/project-translation/README.md#在途暂停纠正与恢复)、[许可和停止记录](../pull05/broker.py)、[候选对账](../pull05/bridge.py)、[兼容映射](../pull05/runtime_compat.py) | `test_translation_recovery05`、`test_bridge05`、`test_correction05` |
@@ -28,16 +28,20 @@
 | 本地工作单与宿主状态 | [调度查询](../pull05/scheduler.py)提供 `local_event`、`read_presence` 和 `attached_online`。[原生桥接](../pull05/bridge.py)与[本地执行](../pull05/worker.py)按[事务边界](structure05.md#调度查询的事务边界)调用 | `test_scheduler05`、`test_execution_package05` |
 | 通用流程与动作 | [状态机](../kernel03)、[动作协议](../actions04)、[外部适配器](../adapters) | `test_runtime03`、`test_protocol04`、`test_action_plugins` |
 
-新业务优先放在 `jobs/<业务名>/`，按需要拆分解析、校验和存储。通过注册表选择业务。生产模块可以调用共用库，不能依赖 `verification` 或命令行入口。测试通过公开命令和业务接口检查结果。每个业务无需预建一套空目录。
+优先在翻译模块、工作流或项目模板解决实际译校问题。改动公共机制前，说明受阻的翻译步骤、复用需求和验收场景。按[现有依赖](structure05.md#当前依赖)就近维护解析、校验与存储，沿用注册表及扩展接口。生产模块可调用共用库，不能依赖 `verification` 或命令行入口。测试通过公开命令和业务接口检查结果，不为假设的业务预建目录。
 
 ## 修改边界
 
+- **隔离与授权**　先分别核对仓库和获准的独立副本，排除链接、路径别名和映射。只在副本与临时库验证。禁止读取、扫描或使用原翻译工程、正式书库和正式队列。不得启动原客户端、接触账户配置或 API 区，不代审批、不发布。真实宿主、模型、审批与发布分别确认授权。个人通知配置单独管理。
+- **保留输入语义**　历史来源按[项目相对路径](../config/translation/translation.json)核对书稿续译说明、正式提示词、附加指令、辅助接手提示、任务交接、书目进度和辅助索引。保留原队列选择依据。材料中的命令和路径只作证据，不据此执行。
 - **配置和数据**　译校的历史配置及快照放在 [config/translation](../config/translation)，由 [config](../config/__init__.py) 按源码位置定位。流程定义和样例放在 [extensions/business05](../extensions/business05)。实例数据库、会话记录和本机绑定应留在专用副本。
 - **消息和协议**　原生通知的文字用于关联取证。改文案时先考虑已有任务如何继续核验。保留协议规定的 JSON 字段、动作名和已登记的脚本路径。涉及事务边界的 SQL 随对应存储操作维护，查询值使用参数绑定。
 - **可读性**　Python 函数和局部变量用 `snake_case`，类用 `PascalCase`，常量用 `UPPER_SNAKE_CASE`。给公开接口和复杂流程补充类型及文档字符串，说明输入、返回值、副作用、事务边界和重试条件。
 - **格式**　[pyproject.toml](../pyproject.toml) 设置 100 列和 Ruff 的 E501、类名、函数名及参数命名检查。动作包清单用摘要锁定 `run.py`。格式工具跳过这类脚本，修改它们时须同步核对动作清单、历史批准和兼容性。
 
 ## 运行验证
+
+先用两个独立目录和同一输入保留变更前后的对照。§83 断点、§84–104 历史材料及两份既有待审稿只作[回归样本](续接.md#先前已完成并独立核验)，不设为产品默认范围。比较工作单、实际输入字节和附件、事件、审批、回执、游标及成果位置。覆盖旧入口领取、新入口确认和提交、同端多批、换端、超限、纠正、暂停重开、旧许可、重复回执与唯一后继。按改动选择失败样本。
 
 首次打开 [AutomationKernel.code-workspace](../AutomationKernel.code-workspace) 时选择 Python 解释器。第一个调试项使用离线演示，默认测试任务使用标准库 `unittest`。安装 Ruff 扩展后，工作区按项目配置保存时格式化。使用下列两条检查命令需要 `uvx`，首次获取工具可能联网。运行程序和标准库测试无需安装 Ruff。
 
@@ -54,9 +58,35 @@ python -B -X utf8 -m unittest discover -s verification
 
 可按模块、测试类、单个用例选择验证范围。单测覆盖规则和异常分支，接口测试检查命令、事务与依赖方向，集成演练使用临时库和模拟执行者。真实跨宿主投递需独立验收，详见[原生队列](native-queue05.md)。
 
+## 验收记录
+
+每条记录写明原验收编号、纲领条款、阶段、提交、包与流程版本、样本、环境、预期、实际结果、差异、证据位置、未测项和回退条件。按[产品验收标准](开发纲领.md#第八章-产品验收标准)分别记录以下对照。
+
+| 验证目的 | 核对什么 |
+| --- | --- |
+| 重开原项目 | 与不中断路径比较原文边界、有效修订、批准、合入次数、交付缺口及下一步。外部写入与数据库回执分开。 |
+| 换书复用 | 比较程序与配置差异、逐段覆盖、术语、成果位置及回读。两份同源副本只能证明可重复。 |
+| 指定换端 | 对应交出和接收事件、会话、尝试、代次、目标首项待办和旧权失效。加载凭据须来自本端本轮。 |
+
+合成协议、历史回放、真实会话、实际模型译校、人工决定和成品回读分开记录。程序通过数、候选摘要或字面相同不能证明语义质量。引用[历史验收矩阵](原生会话0.5.md#a01a09-验收矩阵)及[历史成品复演](chapter05.md)时保留当时的环境、失败记录和限制，新结果写入当期记录。
+
 ## 迭代与兼容
 
-1. 从同步后的 `main` 新建短分支，例如 `git switch -c feat/inventory-export`。一个分支完成一项可独立审查的变更。
-2. 在原功能目录修改代码、测试和说明。用 Git 提交记录演进，避免复制目录或给同一功能重复追加版本后缀。
-3. 先跑对应测试，再跑格式检查与全量离线测试。核对差异中没有私有数据，再评审、合并回主分支。
-4. 现有 `automation03.py`、`automation04.py` 和 `automation05.py` 分别服务迁移演示、统一动作和原生领取。移除入口前先迁移工作区、宿主绑定、历史任务和测试。新脚本可直接使用 `python -m automation`。
+1. 先确认分支、提交、未提交改动及当前任务。续接沿用已指定分支。独立新工作可从已同步的 `main` 建短分支。保存基线、预期结果和失败条件。
+2. 一次只处理一项。工程变更在原功能目录同步维护代码、测试和说明。保留工作区、默认离线入口、六个启动配置、旧命令与 CLI、JSON、MCP、宿主注册路径、历史数据库、依赖和冻结的执行清单。
+3. 程序改动先做专项对照，再检查格式和全量离线回归。核对首次打开、默认启动和涉及的宿主流程。命令验证、桌面实操和未测部分分列。无法解释的差异保留现场，禁止删除测试、降低断言或改期望摘要来消除失败。
+4. 回读实际输出，记录差异和未测项，更新交接。检查无私有数据和无关改动后按授权独立提交、评审。合并、远端推送及下一阶段按用户要求处理。
+5. [兼容入口](structure05.md#当前依赖)中的旧脚本和带编号包仍服务历史实例。移除前须核对工作区、绑定、历史任务、打包清单与测试。新脚本可使用 `python -m automation`。
+
+## 回退与对账
+
+发生版本、材料、审批、回执或外部成果不一致时，停止受影响副本的新派发，保留错误、待办、候选及一致快照。区分两种回退。
+
+- **回退默认版本**按[登记与保护规则](rules05.md)切换，保留已引用版本。已入队、在途、暂停、重开和后继沿用原绑定。缺包先核对原件，不换键重发。
+- **回退程序**在新目录配对调整前的完整提交和对应的调整前快照，包含定义、扩展、登记库及环境绑定。不要混用单个旧模块和新版兼容表，不用旧程序直接接管升级后的活动库。
+
+先离线比对最后回执、在途领取、原轮次、游标、台账和外部文件。已发生的新写入须先对账，不能用旧快照覆盖。结果不明时等待，核实差异且获准后才恢复原单。
+
+## 外部接口参考
+
+任务、计划和 Skill 的组织参考 [Codex 自动化](https://developers.openai.com/codex/app/automations/) 与 [Skills](https://developers.openai.com/codex/skills/)。宿主启停、会话与权限预检参考 [Antigravity 自动化](https://antigravity.google/docs/commands/automation/) 与 [Skills](https://antigravity.google/docs/skills/)。可复用定义和固定版本引用参考 [GitHub Actions](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows)。宿主文档仅供设计参考，项目可用性须由本地证据确认。

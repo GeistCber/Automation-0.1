@@ -1,6 +1,26 @@
-# Automation 0.5 的定义、执行与副本验收
+# Automation 0.5 的方案、实例与副本控制
 
 在仓库根目录使用 Python 3.10 或更高版本。默认入口 `python -B -X utf8 automation05.py` 只演示收件箱。运行 `python -B -X utf8 automation05.py exercise` 可看一遍临时副本的完整流程。演示里的两个宿主名代表模拟执行者，人工批准也只用于测试。
+
+## 哪些内容随项目走
+
+按[纲领第 3 章](开发纲领.md#第三章-翻译工作流与复用机制)区分方案、实例和本机绑定。以下是操作边界。跨书纯配置复用和统一的项目只读预览仍须按[开发路线](开发路线.md)验证。下文盘点命令只演示现有运行协议。
+
+### 新建另一部书
+
+复制翻译方案，核对分批、译校、退修、审批、交付模板、提示词与可选 Skill 的版本差异。新建独立项目标识与材料目录，重新选定书卷、底本、三线起点、专用术语、授权范围、预算和执行绑定。不得复制旧书的在途稿、进度、批准、回执、账号秘密或单次许可。复制或安装不等于启用。
+
+### 重开当前任务
+
+保留原项目和任务身份。先查冻结定义与版本、原文锚点、有效译法、在途或待审稿、停止原因、最后合入与交付位置。运行尝试和回执用于核对动作，书稿、台账及成品支撑业务进度。只展示证据引用，不展示令牌。证据冲突时先对账，不以新根事件代替原单。
+
+### 同书换端
+
+下一批的目标由用户预先写入[冻结计划](../packages/project-translation/README.md#指定换端的计划与交接)。同一项目保留原进度，前批达到原计划的继续条件后只移交获准的材料、前文与回执。接收端核对本端绑定并独立领取、确认和取得本批授权。不得用恢复命令给原生队列改派。
+
+### 换设备与账号
+
+重新确认目标的目录、工作区、账号、宿主、会话、模型与工具能力、读写范围及授权。不得复制登录态、执行许可或单次 Skill 授权。当前[单工作单快照](transfer05.md)只覆盖限定的旧业务。完整跨设备或跨账号迁移暂缓，未验证。
 
 ## 先跑一次独立盘点
 
@@ -24,16 +44,16 @@ python -B -X utf8 automation05.py report --home $lab --event $event
 
 另建空目录重跑并将 `--mode invoke` 改成 `--mode pull`，可以看到同一张流程图、同一个计算函数的两种交付。前者由协调端把限定材料通过标准输入传给固定的独立 Python 进程，后者由盘点工作进程领取并计算。两者都绑定 `local-count`，留存本机执行回执 `worker_checked`。本地程序仅支持固定的逐项减法，不理解任意自然语言纠正。修改规则后需要新的授权和验证。
 
-## 哪些内容随项目走
+## 现有定义和存储位置
 
 | 层次 | 修改位置 | 约束 |
 |---|---|---|
 | 定义 | [翻译](../extensions/business05/review-plan.json)、[盘点](../extensions/business05/count-plan.json)、[本地执行](../extensions/business05/local-plan.json) | 同一份 JSON 指定业务、范围、术语、触发事件、批量、材料与结果字节、可领取次数、预留百分比、执行者和流程。 |
 | 流程与业务 | [注册表](../jobs/registry.py)、[核校规则](../jobs/translation.py)、[盘点规则](../jobs/inventory/adapter.py) | `flow` 为 null 时使用适配器默认图，也可内嵌[流程图](../extensions/business05/inventory-flow.json)。允许变更阶段名和条件，须满足动作契约。领取流程仍要求准备、一次执行、独立校验和人工决定这组能力。 |
-| 实例 | `native05-*.sqlite3`、`stops05.sqlite3` | 冻结定义、交接、候选、暂停与副本成果。跨目录续接使用[受限快照](transfer05.md)。不能直接把这些库当可移植凭据包。 |
+| 实例 | `native05-*.sqlite3`、`stops05.sqlite3` | 冻结定义、交接、候选、暂停与副本成果。只有符合[单工作单限制](transfer05.md)的实例可按受限快照接续。不得把数据库当成可移植凭据包。 |
 | 本机 | `definitions05.sqlite3`、`scheduler05.sqlite3`、`inbox05.sqlite3` | 绑定实际宿主、会话和副本工作区。换环境后显式重绑。默认不向任意原生会话发送消息。 |
 
-更改定义前用 `plan show --home $lab --name count-worker` 取得旧摘要。编辑项目定义的副本，提高 version 后执行 `plan install --home $lab --definition $newFile --expected $oldDigest`。同名业务不能改变类型。新单使用新版，已有工作单保留原有权限和图。带 `package05` 的排队单按摘要读取原定义。未绑定包的旧事件在定义变化后仍须人工核对。见[指令纠正和版本选择](revision05.md)。
+更改定义前用 `plan show --home $lab --name count-worker` 取得旧摘要。编辑项目定义的副本，提高 version 后执行 `plan install --home $lab --definition $newFile --expected $oldDigest`。同名业务不能改变类型。新根任务使用选定版本，已有工作单与后继保留原有权限和图。带 `package05` 的排队单按摘要读取原定义。未绑定包的旧事件在定义变化后仍须人工核对。见[指令纠正和版本选择](revision05.md)。
 
 ## 排队期间怎样保留流程版本
 
@@ -55,10 +75,13 @@ python -B -X utf8 automation05.py report --home $lab --event $event
 ## 停止、接管和对账
 
 * `scheduler hold --home $lab --scope count-worker --reason stop --evidence $reason` 冻结调度。待领工作单即使已经到达邮箱也不能领取。明确恢复调度使用 `scheduler resume --home $lab --scope count-worker --evidence $reason`。调度暂停不回收已发出的许可。
-* 对正在执行的工作单，`pause --home $lab --event $event` 才会撤销当前许可并冻结业务。原生钩子也可在核对成功后触发冻结。可用 `correct --text $instruction` 让已领未提交的执行者重新确认，或在暂停后用 `resume --host $hostName --thread $boundId` 显式换人，再用 `wake --local-outbox --remaining $measured`。这些操作均须带 `--home $lab --event $event`。需事先绑定目标。已有候选只允许继续验收。停止不会撤销已落盘成果，也不能证明后台进程全部退出。
+* 对正在执行的工作单，`pause --home $lab --event $event` 才会撤销当前许可并冻结业务。原生钩子也可在核对成功后触发冻结。停止不会撤销已落盘成果，也不能证明后台进程全部退出。
+* `correct --text $instruction` 可让已领未提交的执行者重新确认。仅在允许改绑的非原生工作单上，才可在明确暂停、核实权限和预先绑定后用 `resume --host $hostName --thread $boundId` 换人，再用 `wake --local-outbox --remaining $measured`。这些操作均须带 `--home $lab --event $event`。原生队列恢复须保留原目标。已有候选只允许继续验收，不得换人重领。
 * 工作单邮箱已写入但调度回执丢失时，重复执行原事件的 `relay deliver`。程序核对原事件、目标、投递尝试、代次和唯一邮箱记录，能确认则只补回执。证据不完整时保留待对账状态。外部程序已执行但没有候选时，先检查原执行端，禁止清空数据库或换键再发。
 
 ## 人工决定与副本合入
+
+副本合入只证明已批准的候选计入该副本的成果台账。正式书稿写入、编译与成品回读须分别取证。下例中的本地消费者不适用于预排的连续翻译计划。
 
 查看 `report` 后，由操作人选择 `approve` 或 `reject`。不要把复核令牌放入公开日志。下列示例仅在已明确决定后使用，变量取自该次报告和实际决定。
 

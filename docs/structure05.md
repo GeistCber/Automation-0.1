@@ -1,19 +1,36 @@
 # Automation 0.5 运行依赖与兼容边界
 
-从 [工作区](../AutomationKernel.code-workspace) 的默认离线入口启动。日常脚本使用 `python -m automation`。[开发索引](development.md)按行为列出代码和测试。下表便于评估更换目录对旧单的影响。
+Automation 0.5 延续 **Python、SQLite 和模块化单体**。本页记录实际代码位置、依赖和兼容限制。[纲领第 4 章](开发纲领.md#第四章-系统架构与职责边界)规定职责方向。已有目录和接口保留，按翻译需求逐项调整。
+
+从[统一工作区](../AutomationKernel.code-workspace)的默认离线入口启动。日常脚本使用 `python -m automation`。[开发索引](development.md#按改动找代码)按行为列出代码对应的验证方法。
 
 ## 当前依赖
 
 | 责任 | 维护位置 | 保留原因 |
 | --- | --- | --- |
+| 控制和命令入口 | [automation](../automation) 内的 [arguments.py](../automation/arguments.py)、[cli.py](../automation/cli.py)、[commands.py](../automation/commands.py) | 新命令和 [automation05.py](../automation05.py) 共用参数、路由和命令实现，保持退出码和 JSON 输出。 |
 | 早期实例、断点与唤醒 | [kernel](../kernel) | [main.py](../main.py)、[watch.py](../watch.py) 和 [历史核验](../jobs/review03.py) 还在读这套状态和回执。 |
 | 流程图和单步执行 | [kernel03](../kernel03) | 译校、动作宿主和工作单都用到流程、摘要或运行库。 |
 | 动作定义与调用 | [actions04](../actions04) 和 [动作包](../extensions/actions04) | [译校适配器](../jobs/edition/adapter.py)使用动作描述。动作包的清单固定了执行脚本。 |
-| 持久调度、领取和原生交接 | [pull05](../pull05) | 事件、工作单、会话和正式验收有不同的持久化边界。旧实例和宿主仍使用登记的协议及路径。 |
-| 业务材料、候选和合入 | [jobs](../jobs) 与 [extensions](../extensions) | 修改业务先核对绑定的定义、材料、实现和历史回执。执行端的差异由[适配器](../adapters)及各宿主入口处理。 |
+| 计划、事件和持久调度 | [plan](../pull05/plan.py)、[queued_flow](../pull05/queued_flow.py)、[events](../pull05/events.py)、[scheduler](../pull05/scheduler.py) | 保留计划和流程快照、事件键、调度尝试、占用与决定。SQLite 中的调度记录与工作单分开持久化。 |
+| 工作单、授权与恢复 | [relay](../pull05/relay.py)、[broker](../pull05/broker.py)、[ownership](../pull05/ownership.py)、[correction](../pull05/correction.py)、[transfer](../pull05/transfer.py) | 调度交给工作单，按代次校验领取、确认、纠正和提交。独立决定后核对副本成果、回执及后继。受限快照只覆盖[指定旧业务](transfer05.md)。 |
+| 宿主通信和取证 | [adapters](../adapters)、[bridge](../pull05/bridge.py)、[native_proof](../pull05/native_proof.py)、[hook](../pull05/hook.py)、[MCP](../pull05/mcp.py) | 保留原生通知、工具协议、目标与轮次核验、停止信号和原始记录引用。宿主专属处理仍分布在多个模块。 |
+| 翻译项目配置和历史业务 | [历史配置](../config/translation)、[定义样例](../extensions/business05)、[注册表](../jobs/registry.py)、[旧译校](../jobs/edition)与[双语核校](../jobs/translation.py) | 保留三线业务依据、原项目对照、旧任务及领取路径。盘点样例继续作为离线演示和回归对照。 |
+| 独立译校包 | [project-translation](../packages/project-translation/README.md)、[同端入口](../packages/project-translation/series_plugin.py)、[换端入口](../packages/project-translation/handoff_plugin.py) | 保留 1.0.0 单批及按版本选择的可选 Skill、同端多批和指定换端。两种连续入口共用同章连续段号检查。 |
 | 扩展的文件和版本 | [文件规则](../automation/releases/files.py)、[草稿](../automation/releases/draft.py)、[登记库](../automation/catalog.py)、[执行绑定](../automation/plugins.py) | 文件规则单独导入时不打开登记库或加载插件。草稿沿用 `automation.draft.create` 旧入口。登记、恢复和版本保留的事务归登记库。 |
+| 验证与兼容 | [verification](../verification)、[旧版文档](history)及工作区启动脚本 | 测试工具和夹具单独维护。正式模块不能依赖验证工具。 |
 
 工作区的六个启动配置分别调用 `automation05.py`、`automation05.py exercise`、`automation04.py`、`automation03.py`、`main.py` 和 `main.py rules-demo`。保留这些脚本才能兼顾当前工作区、历史实例及外部调用。新增功能按职责就近放置。移动带编号的包前先核对导入、外部命令、离线打包清单和持久绑定。
+
+## 现有实现和拆分方向
+
+执行从命令入口进入计划和调度。调度经 `relay` 关联工作单，`Broker` 借助流程图、注册的执行包及其适配器检查材料、授权和候选。原生端经桥接和回执核验提供事实。人工决定、副本合入、调度结案分步进行。核对[三条业务线配置](../config/translation/translation.json)时，须另看[当前可执行流程](../packages/project-translation/1.0.0/workflow.json)的终态。
+
+| 已有实现 | 后续拆分方向与保留条件 |
+| --- | --- |
+| [历史对照](../jobs/edition/compare.py)含固定书名、底本、辅助稿和术语。[材料](../packages/project-translation/1.0.0/materials.py)与[候选](../packages/project-translation/1.0.0/candidate.py)含正文语言和校记要求。 | 保留旧样本和原校验。随换书需求分开通用定位与对齐、模板专用旁证和各书实例数据。结构检查与语义审校分开留证。 |
+| [任务计划](../pull05/plan.py)仍核对具体宿主名，[工作单](../pull05/broker.py)仍识别 Codex 与反重力的停止信号。 | 逐步由适配器解释宿主事件并保留原始凭据。内核继续核对身份、轮次、代次和撤权，先对照原行为再拆分。 |
+| 前文按冻结计划和前批回执重建，副本合入保存候选及回执。[历史交付对照](chapter05.md)另有镜像和成品范围。 | 项目记忆、原文选批、正式写入及成品回读按[开发路线](开发路线.md)分别验证。保留旧单的合入与后继条件。全量目录迁移暂缓。 |
 
 ## 调度查询的事务边界
 
@@ -25,6 +42,4 @@
 
 ## 验证和回退
 
-先在两个独立目录用相同输入验证。对照旧入口领取、新入口确认与提交、暂停重开、纠正及旧许可、重复回执、审批合入与后继游标。验证命令详见[开发与验证](development.md#运行验证)，原生窗口和译文质量须另外验收。
-
-回退时先停止对应副本的新派发，保存该副本的一致快照及其定义、扩展、登记库和环境绑定。用调整前完整提交在新目录打开配套的调整前快照。不要混用单个旧模块和新版运行兼容表。先离线核对最后回执、游标、在途领取和外部效果。已有新写入或外部结果未知时先对账，避免重投或覆盖已批准成果。旧版直接接管升级后的活动库需要另行验证。
+跨版本接续按[运行验证](development.md#运行验证)对照旧入口、新程序与同一输入。发生不一致时按[回退与对账](development.md#回退与对账)配对完整代码和一致快照。直接用旧程序接管升级后的活动库仍需单独验证。
