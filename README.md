@@ -14,7 +14,7 @@
 
 默认演示使用临时库，输出中“重复事件合并”和“重启后未重发”均应为 `true`。上述命令无需登录或连接模型。真实原窗实验另需已登录的客户端和独立副本。
 
-新命令统一从 [automation](automation) 进入。工作区和已登记的宿主可继续使用 [automation05.py](automation05.py)，两种入口调用同一套命令实现。要修改业务逻辑、宿主消息或数据库操作，先看[代码目录与测试对应表](docs/development.md#按改动找代码)。
+新命令统一从 [automation](automation) 进入。工作区和已登记的宿主可继续使用 [automation05.py](automation05.py)，两种入口调用同一套命令实现。修改业务逻辑、宿主消息或数据库操作时，先看[代码目录与测试对应表](docs/development.md#按改动找代码)。移动旧目录、升级或回退前，参阅[运行依赖与兼容边界](docs/structure05.md)。
 
 **中途纠正后**，用原领取令牌重新 `confirm`。提交时把返回的 `submit_token` 放进 `submit.token`，把本次 `work` 里的 `attempt` 原样带回答复。未纠正的工作单沿用原用法。详见[纠正、版本与恢复](docs/revision05.md)。
 

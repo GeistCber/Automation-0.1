@@ -17,6 +17,7 @@
 | 登记、版本保留与执行绑定 | [用法](rules05.md)、[登记与恢复事务](../automation/catalog.py)、[执行绑定](../automation/plugins.py)、[迁移](../automation/migration.py) | `test_plugins05`、`test_stock_plugin05`、`test_migration05`、`test_release_boundaries05` |
 | 事件落库、会话占用、领取与暂停 | [事件收件箱](../pull05/events.py)、[占用记录](../pull05/occupancy.py)、[领取与状态转换](../pull05/broker.py) | `test_events05`、`test_broker05` |
 | 调度和通知 | [调度器](../pull05/scheduler.py) → [派发](../pull05/dispatch.py) → [宿主投递](../pull05/delivery.py)。[消息模板](../pull05/messages.py)只生成文本 | `test_scheduler05`、`test_bridge05`、`test_native_proof05` |
+| 本地工作单与宿主状态 | [调度查询](../pull05/scheduler.py)提供 `local_event`、`read_presence` 和 `attached_online`。[原生桥接](../pull05/bridge.py)与[本地执行](../pull05/worker.py)按[事务边界](structure05.md#调度查询的事务边界)调用 | `test_scheduler05`、`test_execution_package05` |
 | 通用流程与动作 | [状态机](../kernel03)、[动作协议](../actions04)、[外部适配器](../adapters) | `test_runtime03`、`test_protocol04`、`test_action_plugins` |
 
 新业务优先放在 `jobs/<业务名>/`，按需要拆分解析、校验和存储。通过注册表选择业务。生产模块可以调用共用库，不能依赖 `verification` 或命令行入口。测试通过公开命令和业务接口检查结果。每个业务无需预建一套空目录。
