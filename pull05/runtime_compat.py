@@ -76,6 +76,15 @@ HOST_HANDOFF = {
 }
 
 
+# Reconcile the sender, receiver and local slot using the same frozen evidence.
+HANDOFF_RECOVERY = {
+    "pull05/broker.py": "4c98a9f8b19038eb31c3dff92cfd9027719eec4cf471be77776cc079e4472899",
+    "pull05/plan.py": "40d74d5ea840decd5e6cebed2c65a4c9bb81edff2f589cf49c02f26137858bde",
+    "pull05/relay.py": "981f82da81f2d56c46e74aed2dd769a0dc32f3442f5995deb648eda943c4721a",
+    "pull05/scheduler.py": "7b46a29b009db611498405779de3b6d656ea16af3d111720e0f4abcd26a41850",
+}
+
+
 def installed_code(code):
     if digest(code) == ORIGINAL_CODE:
         return {
@@ -87,5 +96,6 @@ def installed_code(code):
             **INTERRUPTED_SUBMISSIONS,
             **CRASH_RECOVERY,
             **HOST_HANDOFF,
+            **HANDOFF_RECOVERY,
         }
     return code

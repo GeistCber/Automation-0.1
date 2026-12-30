@@ -188,22 +188,30 @@ class Scheduler:
             )
         return dict(scope=scope, hold=None)
 
+    def _handoff(self, p):
+        if p.get("kind") != "pull" or ("routes" not in p and "stage" not in p):
+            return None
+        from pull05.plan import frozen_definition
+
+        definition = frozen_definition(self.home, p)
+        return definition if "host_handoff" in definition else None
+
     def route_ready(self, row, *, local):
         """Do not reserve an ambiguous handoff, even if its last heartbeat is fresh."""
-        p = row["payload"]
-        if p.get("kind") != "pull" or ("routes" not in p and "stage" not in p):
-            return True
         from pull05 import plan
 
         try:
-            d = plan.frozen_definition(self.home, p)
-            if "host_handoff" not in d:
+            p = row["payload"]
+            d = self._handoff(p)
+            if not d:
                 return True
             index = p["stage"]
             plan.check_session(d, p, index, row["target"])
             plan.routes(self.home, d)
             if index:
                 prior = self.get(row["parent"])
+                sender = self.box.get(row["parent"])["payload"]
+                plan.check_sender(d, p, sender, prior["trigger"])
                 plan.check_result(prior["decision"], p, prior["attempt"])
                 if prior["child"] != row["event"] or prior["state"] != "delivered":
                     return False
@@ -259,6 +267,20 @@ class Scheduler:
     def reconcile(self, event, attempt, outcome, evidence):
         with self.box.atomic():
             current = self.box.get(event)
+            if (
+                current
+                and current["state"] == "uncertain"
+                and current["attempt"] == attempt
+                and self._handoff(current["payload"]["data"])
+            ):
+                from pull05.broker import dbpath
+                from pull05.relay import _receipt
+
+                # Keep the slot until this exact order and its local mailbox agree.
+                if outcome == "not_sent" and dbpath(self.home, event).exists():
+                    raise ValueError("已有换端工作单，不能退回待派，请按原尝试对账")
+                if outcome == "delivered" and not _receipt(self.home, self.get(event)):
+                    raise ValueError("缺少换端收件箱回执，不能确认投递")
             row = self.box.reconcile(event, attempt, outcome, evidence)
             if outcome == "not_sent" and current["attempt"] == attempt:
                 self.db.execute("DELETE FROM slots WHERE event=?", (event,))
@@ -315,6 +337,8 @@ class Scheduler:
             if prior:
                 if prior[0] != request:
                     raise ValueError("决定已保存，拒绝冲突回写")
+                if self._handoff(self.get(event)["payload"]):
+                    self._check_successor(event, prior[1], next_target, payload)
                 return prior[1]
             m = self.get(event)
             if m["state"] != "delivered" or m["attempt"] != attempt or m["hold"]:
@@ -333,6 +357,21 @@ class Scheduler:
             self.db.execute("INSERT INTO decisions VALUES(?,?,?)", (event, request, child))
             self.db.execute("DELETE FROM slots WHERE event=?", (event,))
             return child
+
+    def _check_successor(self, event, child, target, payload):
+        """Check the actual row before acknowledging a lost close response."""
+        if target is None and child is None:
+            return
+        row = self.box.get(child)
+        if not (
+            target
+            and row
+            and row["key"] == "result/" + event
+            and row["trigger"] == "result"
+            and _body(row["payload"])
+            == _body(dict(target=target, scope=payload["name"], data=payload, parent=event))
+        ):
+            raise ValueError("已登记后继与换端决定不符，须对账")
 
 
 def run_once(home, *, now=None, limit=32, deliver=None, target=None, event=None):

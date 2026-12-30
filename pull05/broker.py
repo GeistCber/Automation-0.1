@@ -277,6 +277,7 @@ class Broker:
         """BEGIN IMMEDIATE holds the attached scheduler through notify/claim changes."""
         attempt = m.get("schedule_attempt")
         if not attempt:
+            require("host_handoff" not in self.seed.get("definition05", {}), "缺少换端调度尝试")
             require(initial is None, "非调度单不能指定调度尝试")
             if self.scheduled:
                 require(
@@ -289,13 +290,15 @@ class Broker:
             return
         scope = self.seed["definition05"]["name"]
         row = self.sql.execute(
-            """SELECT state,payload,trigger FROM schedule.slots
+            """SELECT state,payload,trigger,target FROM schedule.slots
             JOIN schedule.wake_events USING(event)
             WHERE event=? AND scope=? AND attempt=? AND local=1
             AND NOT EXISTS (SELECT 1 FROM schedule.holds WHERE scope=?)""",
             (m["event"], scope, attempt, scope),
         ).fetchone()
         require(row and row[0] in ("uncertain", "delivered"), "调度已暂停、已结束或需对账")
+        if "host_handoff" in self.seed["definition05"]:
+            require(row[3] == m["thread"], "调度占用与换端会话不符")
         if sequence_pin(self.seed["definition05"]):
             self._check_session(m, json.loads(row[1]), row[2])
         if self.seed.get("predecessor") and self.seed["definition05"].get("sequence"):
@@ -325,7 +328,7 @@ class Broker:
 
     def _check_session(self, m, envelope, trigger):
         """Validate the attached queue under the same lock as the lease or decision."""
-        from pull05.plan import check_result, check_session, check_target, stage_for
+        from pull05.plan import check_result, check_sender, check_session, check_target, stage_for
 
         d = self.seed["definition05"]
         parent = self.seed.get("predecessor")
@@ -346,12 +349,15 @@ class Broker:
         )
         if parent:
             prior = self.sql.execute(
-                """SELECT request,attempt FROM schedule.decisions
+                """SELECT request,attempt,payload,trigger FROM schedule.decisions
                 JOIN schedule.wake_events USING(event) WHERE event=? AND state='delivered'""",
                 (parent["event"],),
             ).fetchone()
             require(prior, "前序决定缺失")
             check_result(json.loads(prior[0]), payload, prior[1])
+            if "host_handoff" in d:
+                check_sender(d, payload, json.loads(prior[2]), prior[3])
+                require(parent["host"] == d["sequence"][index - 1]["host"], "交出端身份不符")
 
     def close(self):
         self.rt.close()

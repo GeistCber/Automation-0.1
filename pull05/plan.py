@@ -260,6 +260,22 @@ def check_session(d, payload, index, thread):
         )
 
 
+def check_sender(d, payload, envelope, trigger):
+    """A receiver must still have the immediate sender fixed by the same route."""
+    previous = envelope["data"]
+    index = payload["stage"] - 1
+    check_session(d, previous, index, envelope["target"])
+    require(
+        envelope["scope"] == d["name"]
+        and trigger in d["events"]
+        and (index == 0) == (trigger != "result")
+        and (index == 0) == (envelope["parent"] is None)
+        and previous["package05"] == payload["package05"]
+        and previous.get("flow_hash") == payload.get("flow_hash"),
+        "交出端与冻结计划不符，须对账",
+    )
+
+
 def check_result(decision, payload, attempt):
     """A matching receipt alone never grants permission to deliver a successor."""
     require(

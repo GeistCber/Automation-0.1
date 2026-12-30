@@ -32,6 +32,8 @@
 
 **指定换端**　运行 `python -B -S -X utf8 -m verification.translation_handoff05`，在临时副本中模拟 Codex → 反重力 → Codex 和反方向的三批交接。两条链都应返回 `claims=[1,1,1]` 和三个不同的合入回执。前批批准并合入后，只有计划指定的下一会话能领取。不会连接真实宿主。见[指定换端的计划与交接](packages/project-translation/README.md#指定换端的计划与交接)。
 
+**换端中断与恢复**　从工程副本根目录运行 `python -B -S -X utf8 -m verification.translation_handoff_recovery05`。验证器在两个方向各模拟六次进程退出，重开同一套临时库对账。预期每条链有三个独立合入回执。第二批领取结果不明时等待，只有明确恢复才再通知一次。候选已收存时只核验原回执。默认离线演示不会触发故障实验。见[换端交界处的对账与恢复](packages/project-translation/README.md#换端交界处的对账与恢复)。
+
 **建单失败与材料预算**　工作单通过完整材料预检和数据库自检后才发布。超限请保留原事件，先读[字节预算、暂停与恢复](docs/budget05.md)。只有满足条件的未建单首批可通过 `retry-budget` 显式绑定更高上限。不要删除历史库、缩短术语或换事件重发。
 
 **单批译校接入**　[可安装源码与离线复核](packages/project-translation/README.md)使用独立业务名 `project-translation`。运行 `python -B -S -X utf8 -m unittest -v verification.test_project_translation05` 在临时副本验证装载、取材和收件。默认不登记，不派发到原窗。

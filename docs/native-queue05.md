@@ -105,4 +105,6 @@ python -B -X utf8 automation05.py hook-spec --home $work --event $current
 
 独立扩展需要换端时，按[指定换端的计划与交接](../packages/project-translation/README.md#指定换端的计划与交接)另建 `host_handoff` 定义。只有已批准并合入的批次能交给预先指定的下一会话。出现 `route_unavailable` 时保留原事件，核对冻结计划、目标会话归属、工作区和前序决定。不要手工改库、指定临时后继或借恢复换绑。原两批计划和 `same_session` 继续使用原契约。
 
+换端中断时，从首事件核对[交出端与接收端的停点](../packages/project-translation/README.md#换端交界处的对账与恢复)。已建单的 `uncertain` 尝试不能按 `not_sent` 退回重派。先核对原收件箱回执及两端绑定。已有候选时核验原轮次，缺回执或回执不符时保留原单，不新建根事件。
+
 控制端只校验所能观察到的会话和材料。现有证据校验会拒绝无法唯一归属的追加输入。运行中原窗纠正、接管、真实断网恢复、完全退出后唤醒、跨机排他和原生并发竞争仍须在两端实测。

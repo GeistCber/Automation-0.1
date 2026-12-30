@@ -89,13 +89,15 @@ def check_recipient(b, row, parent):
         )
 
 
-def check_transfer(b, token, reply):
+def check_transfer(b, token, reply, *, instruction=None):
     from pull05.broker import Broker
 
     check = TestCase()
     m = b.meta()
     parent = b.seed.get("predecessor")
-    check.assertEqual(reply["instruction"], "" if parent else NOTE)
+    if instruction is None:
+        instruction = "" if parent else NOTE
+    check.assertEqual(reply["instruction"], instruction)
     if "skill" in b.rt.state()["facts"]["request"]:
         check.assertEqual(reply["skill"]["text"].encode(), fixture.CONTENT)
     else:
@@ -109,12 +111,16 @@ def check_transfer(b, token, reply):
         check.assertEqual(previous["candidate"], parent["candidate"])
         check.assertNotEqual(previous["schedule_attempt"], m["schedule_attempt"])
         check.assertNotEqual(previous["lease"], token)
-        check.assertNotIn(previous["lease"], encode(reply))
+        if previous["lease"] is None:
+            check.assertIn("revoked", old.status()["events"])
+        else:
+            check.assertNotIn(previous["lease"], encode(reply))
         check.assertNotIn(previous["turn"], encode(reply))
         check.assertNotIn(NOTE, encode(reply))
         confirm = dict(event=m["event"], token=previous["lease"], ack=m["ack"])
-        with check.assertRaisesRegex(ValueError, "令牌失效"):
-            b.handle("confirm", confirm, m["host"], m["thread"])
+        if previous["lease"] is not None:
+            with check.assertRaisesRegex(ValueError, "令牌失效"):
+                b.handle("confirm", confirm, m["host"], m["thread"])
         confirm.update(token=token, ack=dict(m["ack"], previous_executor="snapshot"))
         with check.assertRaisesRegex(ValueError, "交接不符"):
             b.handle("confirm", confirm, m["host"], m["thread"])
@@ -243,6 +249,10 @@ def action(home, packet, codex):
         patch.object(bridge, "_sidecar", return_value=sidecar),
         patch.object(sim, "TARGET", TARGETS[host]),
     ):
+        if op == "boundary" or (op == "approve" and packet.get("point") == "merged"):
+            from verification.translation_handoff_recovery05 import checkpoint
+
+            return checkpoint(home, packet, host, transcript)
         return series._action(home, packet, transcript, host)
 
 

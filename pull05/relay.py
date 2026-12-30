@@ -171,6 +171,8 @@ def _receipt(home, row):
         if m["notify"] == "pending" and not matches:
             return False
         require(m["notify"] == "mailbox" and matches == [expected], "投递回执不唯一，需人工对账")
+        if "host_handoff" in b.seed["definition05"]:
+            b.check_schedule(m, initial=row["attempt"])
         return True
 
 
