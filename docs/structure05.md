@@ -53,6 +53,12 @@ Automation 0.5 延续 **Python、SQLite 和模块化单体**。本页记录实�
 - [正式链复核](../packages/project-translation/final_evidence.py)按原文顺序重查工作单、退修决定、候选、交付、章界与覆盖。[分线记录](../packages/project-translation/final_tracks.py)按独立范围校验辅助稿、分章和页码索引，以及核校报告中的原文与译文证据。两者均不能修改正式稿。
 - [整卷交付](../packages/project-translation/final_archive.py)逐项回读 [DOCX](../packages/project-translation/final_docx.py)、[PDF](../packages/project-translation/final_pdf.py)、[EPUB 3](../packages/project-translation/final_epub.py) 和交接。成品与三线依据共同确定批准目标。归档后逐件比对，最后写结案回执。回执只记录当时结果，重开时仍要检查原库、原件与授权。
 
+### 预先指定整卷路线
+
+[1.7.0 草稿](../packages/project-translation/route_draft.py)先核对 1.6.0 原摘要，只在新包中增加路线归档、指定会话与可选 Skill。[路线模块](../packages/project-translation/route_plugin.py)对照原文章段与项目契约计算每批目的地。每批各用一个工作区和调度库。业务前缀由封存回执、章界决定及获批记忆连接。调度事件仍为独立的手动根，不能从批序推造调度后继。
+
+[受信操作端](../packages/project-translation/route_operator.py)只接受显式路线摘要和项目根。原生记录、许可和停止仍沿用 pull05。离线演练中的模拟加载读取器和合成决定只在验证工具内提供。工具不增加内核指令或启动选项。核对方法见[两种只读检查](P6宿主验证.md#两种只读检查)。
+
 ## 调度查询的事务边界
 
 - [调度器](../pull05/scheduler.py)持有本地占用和在线状态查询。桥接和执行进程用 `local_event(target)` 找当前本地工作单。即使已投递或暂停，工作单也可能继续占用该位置。不能按未读消息筛选，也不能取走外部投递占用的工作单。

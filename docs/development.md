@@ -138,6 +138,31 @@ python -B -S -X utf8 -m verification.test_reuse05 --keep -v
 
 本阶段仅增加验证和说明。回退点为 `b96e195`，保留所有原任务、版本与材料。若以后安装用文件或包发生变化，先单列适配并建立新基线，不能仅更新预期摘要来宣称旧版复用。
 
+### 复核指定路线
+
+在独立工程副本中按下列命令串行运行。使用临时目录和无账户配置的隔离环境。演练只接受内置合成样本，不能指定外部项目或宿主。省略 `--keep` 即在结束后释放演练目录。
+
+```powershell
+python -B -S -X utf8 -m verification.host_matrix05 --keep
+python -B -S -X utf8 -m unittest -v verification.test_host_matrix05 verification.test_host_evidence05 verification.test_host_triggers05 verification.test_host_control05
+python -B -S -X utf8 -m unittest -v verification.test_native_proof05 verification.test_translation_versions05 verification.test_translation_skills05
+```
+
+已有留存材料时，先从独立交接取得演练根绝对路径和 `trace.json` 的 SHA-256。留在原位置，所有写入方退出后使用只读回查，无需再派发。
+
+```powershell
+python -B -S -X utf8 -m verification.host_readback05 --root "$trialRoot" --pin "$traceDigest"
+```
+
+1. 分别核对 `project05-codex`、`project05-antigravity`、`project05-forward`、`project05-reverse` 下的 `code/` 独立安装、`1.7.0/` 草稿、项目、契约、`route.json` 与各案 `trace.json`。核对每批工作区的定义和路由、原接收标识及独立日志。真实路径是绑定的一部分，不能改库中路径迁就移动后的副本。
+2. 每个 `batch-000N/` 下查 `definitions05.sqlite3`、`scheduler05.sqlite3`、`inbox05.sqlite3`、`native05-<事件>.sqlite3` 与 `stops05.sqlite3`。对照合成会话、原轮次、收件、领取、确认、`simulated-load.json`、候选、审校、批准、唯一写入及 `edition/`。本机逐事件许可在各安装的 `code/extensions/.local05/`。两条换端路线的第二批各有 `interrupted.json`，须核对原事件、尝试与收存稿。不得复制运行令牌、执行日志内的命令或复用许可。
+
+   只读回查将本机收件与外层调度分开。当前样本中，[本机投递](../pull05/dispatch.py)调用一次 `take`，收件库保留独立尝试、`uncertain` 和 `occupied` 指针。[会话占用检查](../pull05/occupancy.py)会再查原工作单的阶段。只有外层原尝试已送达、收件载荷与原目标一致、工作单有对应通知及唯一审批、合入和交付记录、调度已释放占用时，本组才能通过。不要改收件库或据此补发。另一个通知演练的外层 `uncertain` 是未决事件，必须等待证据。
+3. 在批次目录外查 `*.accepted.json` 和 `*.boundary.json`。核对下一锚点、首项待办和前批有效稿，区分业务接续与调度后继。按[整卷回读](#复核整卷结案)查两条分线和 `final/`，检查归档根的路线文件、各批建议、结案回执和相应内容摘要。
+4. `triggers/trace.json` 与每端的 `preflight.json`、`receiver.json` 及调度库说明四类触发和未决状态。`controls/trace.json`、每端的 `confirmed.json`、`submitted.json`、工作单与停止记录说明撤权、重开和保留稿。总回读工具核对这两份汇总的摘要，细项按各自专项测试对照。真实实测准备另见[证据矩阵](P6宿主验证.md#证据矩阵)。
+
+旧版不迁库。回退时停止选用新根，保留新包、绑定、许可、完整现场与历史证据，旧程序按 `0e1d38a` 和原版契约处理旧任务。不得用 1.6.0 打开 1.7.0 订单、抹去路线或重发在途任务。
+
 ## 验收记录
 
 每条记录写明原验收编号、纲领条款、阶段、提交、包与流程版本、样本、环境、预期、实际结果、差异、证据位置、未测项和回退条件。按[产品验收标准](开发纲领.md#第八章-产品验收标准)分别记录以下对照。
