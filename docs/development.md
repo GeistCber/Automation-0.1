@@ -89,6 +89,22 @@ python -B -S -X utf8 -m unittest -v verification.test_formal_batch05
 
 回退时停用新根任务入口，保留正式包、两稿、工作单、停止库、调度库和全部副本文件。旧程序只接原有旧任务。新单尚有写入或交付未核清时，须恢复匹配版本，依[原回执恢复](../packages/project-translation/README.md#按原回执恢复)逐项核对，不用旧版重发同一批。
 
+### 复核连续译校
+
+从独立安装开始。以下两项按顺序分别运行，等一项退出再启动另一项。运行时只用标准库。默认不保留临时安装，指定 `--keep` 时在本机临时目录生成新的 `project05-*` 副本并输出其位置。不要借用现有工作区。
+
+```powershell
+python -B -S -X utf8 -m verification.volume05 --keep
+python -B -S -X utf8 -m unittest -v verification.test_volume_source05 verification.test_volume_template05 verification.test_volume05
+```
+
+1. 按[演练材料](../verification/volume05.py)从原页独立拼出五段。比对 `project.json`、`trace.json`、各批 `batch.json` 和 `context.json`。跨页句取 PDF 4–5，注一取 5–6，章末取 6，次章取 7。核查段片顺序、印刷页、段号、注释归属、术语和实际确认字节。选段不可从预制译文推断。
+2. 每批核对根目录的预留、就绪、事件、交付登记，章末另查复核决定。批目录保存候选、工作单、调度与停止库、`edition/` 和 `checkpoint.json`。核对一次领取、收存、合入、交付及累计段数 2、3、5。交付人登记后才能考虑后继。[操作参数](../packages/project-translation/README.md#操作端与接续)中 `reconcile` 指向原事件。
+3. 第二批在 PDF 文件写入前退出。确认仅本批 DOCX 已回读，恢复前后核对内容、文件标识和修改时间。首批成品和原回执也须保持不变。章界意见缺失、上游凭据变动、已审底稿或调度库与原记录不一致时，相关操作须停止。缺证用例只在另建的合成测试材料上执行。
+4. 用独立阅读器打开各批实际 DOCX 和 PDF，逐行比对卷名、作者、章名、章内编号、译文和行内注。核对 `chapters.tsv` 的全卷累计首末位置及章摘要、`compile.json` 的每项文件摘要，再查交接和下一原文锚。卷末须为 `action=end`、`project_complete=false`，没有第四批。
+
+程序回退点为 `9e6342f`。保留完整卷根、整套原安装、绑定与批目录。1.5.0 的在途任务只能在相匹配的静止副本上核对。旧版只接原有旧单，不能用 1.4.0 重发该卷。退回默认版不改变已选批次的许可。
+
 ## 验收记录
 
 每条记录写明原验收编号、纲领条款、阶段、提交、包与流程版本、样本、环境、预期、实际结果、差异、证据位置、未测项和回退条件。按[产品验收标准](开发纲领.md#第八章-产品验收标准)分别记录以下对照。
