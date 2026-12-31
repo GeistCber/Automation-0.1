@@ -10,6 +10,7 @@
 | --- | --- | --- |
 | 命令行参数、退出码、JSON 输出 | [参数校验](../automation/arguments.py) → [路由](../automation/cli.py) → [命令实现](../automation/commands.py) | `test_cli_contract` |
 | 翻译项目只读预览 | [项目证据](../jobs/edition/preview.py)、[工作单](../jobs/edition/preview_orders.py)及[读取边界](../jobs/edition/preview_files.py) | [专项测试](../verification/test_project_preview05.py)、[隔离复核](../verification/preview_project05.py) |
+| 正式单批译校与交付 | [新流程与角色](../packages/project-translation/README.md#正式单批与交付)、[文件与事务](structure05.md#正式单批的写入边界) | [专项测试](../verification/test_formal_batch05.py)、[中断复核](../verification/formal_batch05.py) |
 | 盘点、差额和本地执行者 | [盘点适配器](../jobs/inventory/adapter.py)和[隔离进程](../jobs/inventory/worker.py) | `test_business05` |
 | 版次、译校和副本合入 | [译校目录](../jobs/edition)内的材料解析、快照校验、对照及合入。旧核校任务使用[双语核校规则](../jobs/translation.py) | `test_edition05`、`test_edition_isolation`、`test_edition_restart05` |
 | 已有动作的流程组合与定义检查 | [业务注册表](../jobs/registry.py)、[定义样例](../extensions/business05)、[定义校验](../pull05/plan.py) | `test_plan05` |
@@ -72,6 +73,21 @@ python -B -S -X utf8 -m verification.preview_project05 --history "$historyCopy" 
 验证器先复制摘要已知的项目证据，在独立安装内沿原协议准备离线收件。预览阶段不建单。两个新进程依次调用模块与旧脚本入口，逐次对比副本文件集合、字节摘要、标识、长度及修改时间，覆盖书稿、队列、审批、游标、工作单、成品及旁文件。两份报告须逐字节相同，随后旧入口仍能核回同一候选。不要把准备样本的操作并入生产预览。
 
 若报告异常，保存原副本和证据，依据[报告读法](control05.md#翻译项目只读预览)核对。不运行恢复、合入或交付命令。撤回预览只需停用该入口或使用上一个完整代码版本，P1 无数据库迁移和新任务定义。
+
+### 复核正式单批
+
+在隔离工程根目录使用标准库。默认启动、旧包清单、已排队定义和运行兼容映射保持原样。演练自建脱敏样式的虚构文本、断点和工作区，不接受外部书稿或会话参数。旧交付文件为断点夹具，本轮产物必须实际编译和回读。
+
+```powershell
+python -B -S -X utf8 -m verification.formal_batch05
+python -B -S -X utf8 -m unittest -v verification.test_formal_batch05
+```
+
+1. 核对初稿漏译的转折和术语、退修意见、前后稿差异、注号归属与第二次审校。检查两次确认的实际输入、请求、附件和收件字节。模拟决定只允许在指定虚构样本、临时安装和受限复核动作中产生。
+2. 验证器在 DOCX 回执提交后、PDF 编译时让本次子进程直接退出，预期退出码 73 且无回包。下一进程先查原事件。比较 `interrupted.missing` 与 `delivery.completed_now`，要求书稿、已读回的 DOCX、审批和台账没有重写。专项另在合入事务提交后、文件写出前退出，预期码 74。
+3. 以 `counts`、`readback` 对照唯一合入、无后继、正文与成品终点。核实损坏成品、错误回执、越权操作及错误版本均不能继续。只认对应提交与安装中的结果，不据此认定真实原窗、人工判断、对外发布或断电恢复。
+
+回退时停用新根任务入口，保留正式包、两稿、工作单、停止库、调度库和全部副本文件。旧程序只接原有旧任务。新单尚有写入或交付未核清时，须恢复匹配版本，依[原回执恢复](../packages/project-translation/README.md#按原回执恢复)逐项核对，不用旧版重发同一批。
 
 ## 验收记录
 

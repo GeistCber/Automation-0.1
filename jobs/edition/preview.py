@@ -273,6 +273,8 @@ def _advice(report: dict) -> tuple[str, str]:
         return "check_claim", "核对原领取状态及回执，不能重复领取。"
     if any(o.get("phase") == "review" for o in orders):
         return "review_candidate", "核对待审稿、疑点和原审批范围，等待人工决定。"
+    if orders and orders[-1].get("delivery_recorded") is False:
+        return "check_delivery", "已有单批合入回执，先核对缺失成品和交接，不重译、不重复合入。"
     if any(o.get("phase") != "closed" or not o.get("copy_receipt") for o in orders):
         return "check_order", "核对已有事件、原轮次和候选，不重复派发。"
     return "check_scope", "核对三线未决问题、交接和授权范围。预览不授予执行权。"

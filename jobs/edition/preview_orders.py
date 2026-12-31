@@ -41,7 +41,7 @@ def _materials(copy, identity, scope, folder):
     return batch
 
 
-def _candidate(copy, source, meta, db, folder):
+def _candidate(copy, source, meta, db, name):
     answer = meta["answer"]
     candidate = meta["candidate"]
     require(
@@ -54,7 +54,7 @@ def _candidate(copy, source, meta, db, folder):
     stored = db.execute("SELECT detail FROM delivery WHERE kind='stored'").fetchall()
     require(len(stored) == 1 and parse(stored[0][0])["candidate"] == candidate, "收存回执冲突")
     row = answer["rows"][0]
-    require(row["file"] == folder + "candidate.json", "候选位置冲突")
+    require(row["file"] == name, "候选位置冲突")
     raw = copy.read(row["file"], row["sha256"])
     doc = parse(raw)
     require(
@@ -189,8 +189,50 @@ def _order(copy, db, result, data, target, attempt, plan, folder):
     phase = meta["held"] if meta["phase"] == "paused" else meta["phase"]
     submitted = phase in ("submitted", "checking", "review", "closed")
     require(submitted == ("answer" in meta) == ("candidate" in meta), "工作单阶段与候选不符")
+    name = folder + "candidate.json"
+    if plan["business"] == "project-translation-formal":
+        history = source["history"]
+        name = f"candidate-{len(history) + 1}.json"
+        require(
+            source["candidate"] == name
+            and source["authorization"] == plan["scope"]
+            and source["base"] == result["base"]
+            and source["checkpoint"] == result["checkpoint"]
+            and len(history) < 3,
+            "正式单批修订依据不符",
+        )
+        result["draft"] = len(history) + 1
+        result["previous"] = [item["event"] for item in history]
+        if "formal_review" in meta:
+            review = meta["formal_review"]
+            saved = db.execute("SELECT detail FROM delivery WHERE kind='formal_review'").fetchall()
+            require(
+                len(saved) == 1
+                and parse(saved[0][0]) == review
+                and review["target"] == meta["comparison"],
+                "审校记录冲突",
+            )
+            result["verdict"] = review["verdict"]
+        if "merged" in meta:
+            products = meta.get("products", {})
+            for key, checksum in products.items():
+                names = {
+                    "docx": "edition/book.docx",
+                    "pdf": "edition/book.pdf",
+                    "chapter_table": "edition/chapters.tsv",
+                    "compile_record": "edition/compile.json",
+                    "handover": "edition/handover.json",
+                    "checkpoint": "checkpoint.json",
+                }
+                copy.read(names[key], checksum)
+            result["products"] = sorted(products)
+            result["delivery_recorded"] = bool(meta.get("delivered"))
+            if result["delivery_recorded"]:
+                require(
+                    len(products) == 6 and meta["delivered"] == digest(products), "交付回执冲突"
+                )
     if submitted:
-        result["candidate"] = _candidate(copy, source, meta, db, folder)
+        result["candidate"] = _candidate(copy, source, meta, db, name)
     if phase in ("review", "closed"):
         require(state["facts"]["answer"] == meta["answer"], "送审稿与收存稿不符")
     _decision(copy, seed, meta, state, result)
@@ -207,7 +249,8 @@ def _inspect(copy, queue, plans, identity, row, info, result):
     pin = data["package05"]
     require(
         digest(plan) == data["plan"]
-        and plan["business"] == pin["id"] == "project-translation"
+        and plan["business"] == pin["id"]
+        and plan["business"] in ("project-translation", "project-translation-formal")
         and plan["name"] == info["scope"] == data["name"]
         and data["host"] in plan["allowed_hosts"]
         and data["thread"] == info["target"],
@@ -225,6 +268,20 @@ def _inspect(copy, queue, plans, identity, row, info, result):
     if "sequence" in plan:
         check_session(plan, data, stage, info["target"])
     scope = step["scope"][0]
+    if plan["business"] == "project-translation-formal":
+        require(
+            scope["release"] == pin["digest"]
+            and pin["version"] == "1.4.0"
+            and scope["thread"] == data["thread"]
+            and plan.get("native") is True
+            and plan["version"] == 2
+            and plan["events"] == ["manual"]
+            and plan["flow"] is None
+            and "sequence" not in plan,
+            "正式单批计划与选版不符",
+        )
+        copy.read("base/checkpoint.json", scope["checkpoint"])
+        result.update(base=identity["book"], checkpoint=scope["checkpoint"])
     require(valid(scope["batch"]), "无效批次")
     folder = "batches/" + scope["batch"] + "/" if "sequence" in plan else ""
     graph = plan["flow"]
@@ -302,6 +359,15 @@ def inspect_orders(copy: Evidence, identity: dict, orders: list) -> None:
                     )
                     result["root"] = prior["root"]
                 _inspect(copy, queue, plans, identity, row, info, result)
+                if "draft" in result:
+                    require(
+                        result["previous"] == list(by_id)
+                        and all(
+                            o.get("verdict") == "return" and o.get("decision") == "reject"
+                            for o, _ in by_id.values()
+                        ),
+                        "修订顺序或退回依据不符",
+                    )
                 by_id[event] = result, row[2]
     require(orders, "缺少独立译校调度事件")
     expected = {f"native05-{o['event']}.sqlite3" for o in orders if o["queue"] != "pending"}

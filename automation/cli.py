@@ -41,6 +41,10 @@ def main(argv: list[str] | None = None):
 
 
 def _dispatch(args):
+    if args[:1] == ["formal"]:
+        from jobs.edition.formal import main as formal
+
+        return formal(args[1:])
     if args[:1] == ["inplace"]:
         from jobs.edition.inplace import main as inplace
 

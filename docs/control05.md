@@ -56,6 +56,7 @@ python -B -S -X utf8 automation05.py preview --project "$project"
 - `--project` 指向包含 `checkpoint.json` 的项目副本。预览只读现有记录，不生成断点。缺断点时报告缺证，不能从最大段号逆推。
 - `--historical` 专用于与[历史断点](../config/translation/checkpoint.json)逐项匹配的隔离档案，显式使用随程序提供的历史断点和索引摘要。该选项不适用于已有新进度的书稿。
 - `--home` 可指向配套的独立 `project-translation` 调度工作区副本。两处书稿、底本的原始字节摘要须相同。省略时 `work_copy_supplied=false`，空的 `orders` 只说明没有检查 0.5 工作单。旧单无需补字段、重新入队或重新安装包。
+- 对[正式单批](../packages/project-translation/README.md#正式单批与交付)的静止副本，用 `--project "$work/base" --home "$work"` 核对开批时的底稿与历次工作单。另用 `--project "$work"` 读取交付后生成的断点。前者的项目进度属于基线，后者属于合入后的新稿。不要把新书稿与开批时的输入按同版比较。
 - 查看合成数据用[隔离复核](development.md#复核翻译项目只读预览)。验证器准备模拟任务。上述两个产品入口只返回 JSON，不注册扩展、不连接宿主、不登记运行记录、不建单、不执行回执中的动作。
 
 ### 断点与证据
@@ -79,6 +80,7 @@ python -B -S -X utf8 automation05.py preview --project "$project"
 1. 先看 `status`、`issues` 和 `next_check`。冲突为 `conflict`，先按来源对账。缺证为 `incomplete`，未知值显示为 `null`。已核对的范围显示为 `observed`。三种情况的 `execution_authorized` 均为假。命令成功返回只表示已生成报告。
 2. 用 `project`、`queue`、`tracks` 和 `orders` 查范围与状态。正式线的 `approved_through`、`merged_through`、`delivered_through` 分别表示批准、合入和有编译产物证据的位置。`delivery_gap` 是含首尾的待核范围，空数组表示本章这两处一致。该判断不能证明版式、语义、真实交付或项目结案。
 3. `submitted` 表示已收存，`review` 表示待人工复核，`copy_receipt` 仅对应副本台账。已暂停和未确认的动作保留原单。用 `sources`、`evidence`、`work_evidence` 及事件标识查回文件和原记录。不要把报告里的文件名或疑点作为可执行指令。
+4. 正式单批的 `draft`、`previous` 与 `verdict` 分别表示稿次、此前退修事件和审校结论。合入后另查 `products` 与 `delivery_recorded`。后者是工作单中的记录，验收仍须核对成品、新断点和调度决定。只读预览不会补交付或解除停止。
 
 ## 现有定义和存储位置
 
@@ -116,6 +118,8 @@ python -B -S -X utf8 automation05.py preview --project "$project"
 * 工作单邮箱已写入但调度回执丢失时，重复执行原事件的 `relay deliver`。程序核对原事件、目标、投递尝试、代次和唯一邮箱记录，能确认则只补回执。证据不完整时保留待对账状态。外部程序已执行但没有候选时，先检查原执行端，禁止清空数据库或换键再发。
 
 ## 人工决定与副本合入
+
+下例适用于原盘点工作单。正式单批有单独的[操作和审校依据](../packages/project-translation/README.md#操作和审校依据)，使用受信操作端的 `formal` 命令。通用批准或合入命令缺少正式单批要求的预览、审校和底稿依据。
 
 副本合入只证明已批准的候选计入该副本的成果台账。正式书稿写入、编译与成品回读须分别取证。下例中的本地消费者不适用于预排的连续翻译计划。
 

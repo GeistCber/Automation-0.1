@@ -17,6 +17,7 @@ Automation 0.5 延续 **Python、SQLite 和模块化单体**。本页记录实�
 | 宿主通信和取证 | [adapters](../adapters)、[bridge](../pull05/bridge.py)、[native_proof](../pull05/native_proof.py)、[hook](../pull05/hook.py)、[MCP](../pull05/mcp.py) | 保留原生通知、工具协议、目标与轮次核验、停止信号和原始记录引用。宿主专属处理仍分布在多个模块。 |
 | 翻译项目配置和历史业务 | [历史配置](../config/translation)、[定义样例](../extensions/business05)、[注册表](../jobs/registry.py)、[旧译校](../jobs/edition)与[双语核校](../jobs/translation.py) | 保留三线业务依据、原项目对照、旧任务及领取路径。盘点样例继续作为离线演示和回归对照。 |
 | 独立译校包 | [project-translation](../packages/project-translation/README.md)、[同端入口](../packages/project-translation/series_plugin.py)、[换端入口](../packages/project-translation/handoff_plugin.py) | 保留 1.0.0 单批及按版本选择的可选 Skill、同端多批和指定换端。两种连续入口共用同章连续段号检查。 |
+| 正式单批 | [操作入口](../jobs/edition/formal.py)、[正式包](../packages/project-translation/formal_plugin.py)、[审校与写入](../packages/project-translation/formal_review.py)、[交付](../packages/project-translation/formal_delivery.py)、[校样模板](../packages/project-translation/formal_template.py) | 另用 `project-translation-formal`。旧包没有输出接口，注册表禁止跨版本扩大接口。新包复用单批材料、提交结构和同批占用键，通过 `Job.output` 复查批准、合入和交付，保持原领取路径和权限。 |
 | 翻译项目只读预览 | [业务进度](../jobs/edition/preview.py)、[副本读取](../jobs/edition/preview_files.py)、[工作单对账](../jobs/edition/preview_orders.py) | 命令在扩展登记前分流。只在静止副本读取文件和只读 SQLite，复用运行日志核验、纠正与路由检查。不开启 Broker、调度器、收件箱写连接或扩展加载。 |
 | 扩展的文件和版本 | [文件规则](../automation/releases/files.py)、[草稿](../automation/releases/draft.py)、[登记库](../automation/catalog.py)、[执行绑定](../automation/plugins.py) | 文件规则单独导入时不打开登记库或加载插件。草稿沿用 `automation.draft.create` 旧入口。登记、恢复和版本保留的事务归登记库。 |
 | 验证与兼容 | [verification](../verification)、[旧版文档](history)及工作区启动脚本 | 测试工具和夹具单独维护。正式模块不能依赖验证工具。 |
@@ -32,6 +33,12 @@ Automation 0.5 延续 **Python、SQLite 和模块化单体**。本页记录实�
 | [历史对照](../jobs/edition/compare.py)含固定书名、底本、辅助稿和术语。[材料](../packages/project-translation/1.0.0/materials.py)与[候选](../packages/project-translation/1.0.0/candidate.py)含正文语言和校记要求。 | 保留旧样本和原校验。随换书需求分开通用定位与对齐、模板专用旁证和各书实例数据。结构检查与语义审校分开留证。 |
 | [任务计划](../pull05/plan.py)仍核对具体宿主名，[工作单](../pull05/broker.py)仍识别 Codex 与反重力的停止信号。 | 逐步由适配器解释宿主事件并保留原始凭据。内核继续核对身份、轮次、代次和撤权，先对照原行为再拆分。 |
 | 前文按冻结计划和前批回执重建，副本合入保存候选及回执。[历史交付对照](chapter05.md)另有镜像和成品范围。 | 项目记忆、原文选批、正式写入及成品回读按[开发路线](开发路线.md)分别验证。保留旧单的合入与后继条件。全量目录迁移暂缓。 |
+
+### 正式单批的写入边界
+
+一批可以有多张工作单，退修后须保留原单。新稿通过手动事件进入同一冻结计划，附前稿、审校记录和原事件。操作端和执行端分开，模型工具不能签发决定、写书稿或编译。原生核验仍须经过 `bridge`。离线演练只在一次性安装中模拟其证据。
+
+`ownership.merge` 在工作单与附加停止库的同一事务里写入唯一回执和 `formal_editions` 的完整稿、游标、批准对象及台账。该表只在新包获准合入时创建。文件系统不参与 SQLite 事务，提交后按原件逐一写出到副本，已有文件只核对字节。每件成品回读后才单记回执。调度结案再通过 `check_written` 检查实际成果和交接。缺证或内容冲突时停在原事件。具体恢复方法见[正式单批与交付](../packages/project-translation/README.md#正式单批与交付)。
 
 ## 调度查询的事务边界
 
