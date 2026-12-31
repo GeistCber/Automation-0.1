@@ -12,6 +12,7 @@
 | 翻译项目只读预览 | [项目证据](../jobs/edition/preview.py)、[工作单](../jobs/edition/preview_orders.py)及[读取边界](../jobs/edition/preview_files.py) | [专项测试](../verification/test_project_preview05.py)、[隔离复核](../verification/preview_project05.py) |
 | 正式单批译校与交付 | [新流程与角色](../packages/project-translation/README.md#正式单批与交付)、[文件与事务](structure05.md#正式单批的写入边界) | [专项测试](../verification/test_formal_batch05.py)、[中断复核](../verification/formal_batch05.py) |
 | 整卷覆盖与分线结案 | [交付与归档](structure05.md#整卷结案与分线证据)、[操作契约](../packages/project-translation/README.md#整卷翻译与结案) | [整卷演练](../verification/book05.py)、[缺证与兼容测试](../verification/test_book05.py)、[格式复核](#复核整卷结案) |
+| 同版换书与接续 | [方案与绑定](control05.md#新建另一部书)、[合成资料](../verification/reuse_samples05.py) | [复用演练](../verification/reuse05.py)、[交叉核对](../verification/test_reuse05.py)、[实际成品回读](../verification/reuse_readback05.py) |
 | 盘点、差额和本地执行者 | [盘点适配器](../jobs/inventory/adapter.py)和[隔离进程](../jobs/inventory/worker.py) | `test_business05` |
 | 版次、译校和副本合入 | [译校目录](../jobs/edition)内的材料解析、快照校验、对照及合入。旧核校任务使用[双语核校规则](../jobs/translation.py) | `test_edition05`、`test_edition_isolation`、`test_edition_restart05` |
 | 已有动作的流程组合与定义检查 | [业务注册表](../jobs/registry.py)、[定义样例](../extensions/business05)、[定义校验](../pull05/plan.py) | `test_plan05` |
@@ -121,6 +122,21 @@ python -B -S -X utf8 -m verification.book05 --keep
 4. 核对 `trace.json`、`final/compile.json`、`handover.json`、`approval.json` 与 `close.json`。按 `archive.zip` 内的 `manifest.json` 逐件回查原件，数据库另留。编译中断后只补 EPUB 和两个记录，归档后中断只补结案回执。既有成品和归档不得重写。已结案样本的缺证或错版副本仍须拒绝。
 
 运行包与测试入口只依赖标准库。独立复核可在验证环境另用 python-docx、PyMuPDF 和 ZIP/XML 读取器。程序回退点为 `8b67cdb`。保留完整 1.6.0 安装、契约、冻结绑定与原路径下的卷根，旧程序只处理旧任务。不可降级新任务、借旧包重发或将旧卷追认为已结案。
+
+### 复核换书与同书接续
+
+在新建的离线安装副本中运行以下命令。六项核对共用一次串行演练。去掉 `--keep` 可在退出后回收本次临时安装。验证器只接收预制材料，不接受外部书库、账号或会话参数。
+
+```powershell
+python -B -S -X utf8 -m verification.test_reuse05 --keep -v
+```
+
+1. 查临时根的 `installation.json`，对照 `b96e195` 的安装用文件与 1.6.0 包清单。程序摘要只统一 CRLF 与 LF，排除验证脚本和本机登记库。另以原始字节摘要、文件标识和写入时间复核整个安装。首次留存版本缓存后才取基线，各项目只能只读访问共享登记库。
+2. 按 `estuary`、`city`、`letter` 三个卷根的原页、授权、批次目录和 `trace.json` 对照。三者首批均是 `bank.P1-2`。核对候选、退修、工作单、调度决定、停止库、批准和交付回执。用 `rejected` 中的请求和拒绝原因逐项核对角色或错版，拒绝必须发生在被测条件。
+3. `stopped.json` 和 `stopped/` 留存第一书第二批待审时的事件、预览、文件摘要及静止副本。先核查尚无批准、合入或后继，再按相同事件查恢复后的原卷。保留原路径绑定，禁止从证据副本启动任务。用 `checkpoints.json` 比较四个停点的非活动项目和安装。
+4. 对照预制译稿、分线范围与实际归档，按[整卷回读步骤](#复核整卷结案)查三种成品。短文应无注释和书目页，目录仍指向正文。测试样本每章一页，不据此推断长章分页。
+
+本阶段仅增加验证和说明。回退点为 `b96e195`，保留所有原任务、版本与材料。若以后安装用文件或包发生变化，先单列适配并建立新基线，不能仅更新预期摘要来宣称旧版复用。
 
 ## 验收记录
 

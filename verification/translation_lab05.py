@@ -109,10 +109,23 @@ class Lab:
         return plan
 
 
-def _guard(home, *, synthetic_review=False):
+def _guard(home, *, synthetic_review=False, shared_install=False):
     # safe_home normally resolves fixed, excluded locations just to compare their names.
     # Do not even stat them. Only our real, link-free cwd can ever reach its allow path.
     from jobs import review03
+
+    # Only the reuse lab has sibling projects in a shared temporary installation.
+    # Allow each worker its own databases and a read-only catalog, never its peers.
+    install = home.parent
+    if shared_install:
+        install = home.parent.parent
+        require(
+            home.parent.name in ("estuary", "city", "letter")
+            and ordinary(home.parent, directory=True).parent == ROOT.parent
+            and install.name.startswith("project05-")
+            and ROOT == install / "code",
+            "复用演练须使用同一临时安装中的独立项目",
+        )
 
     class Excluded:
         def __init__(self, path):
@@ -136,8 +149,8 @@ def _guard(home, *, synthetic_review=False):
             program = [sys.executable, "-I", "-S", "-B", "-X", "utf8", str(script)]
             expected = subprocess.list2cmdline(program) if os.name == "nt" else program
             require(
-                ROOT == home.parent / "code"
-                and home.parent.name.startswith("project05-")
+                ROOT == install / "code"
+                and install.name.startswith("project05-")
                 and args[0] in (None, sys.executable)
                 and args[1] == expected
                 and Path(args[2]).parent == home.parent
@@ -153,6 +166,9 @@ def _guard(home, *, synthetic_review=False):
             from urllib.request import url2pathname
 
             target = str(args[0])
+            catalog = ROOT / "extensions/.local05/catalog.sqlite3"
+            if shared_install and target == catalog.as_uri() + "?mode=ro":
+                return
             if target.startswith("file:"):
                 uri = urlsplit(target)
                 require(not uri.netloc, "拒绝网络数据库")
