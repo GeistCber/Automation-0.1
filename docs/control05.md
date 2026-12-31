@@ -58,7 +58,8 @@ python -B -S -X utf8 automation05.py preview --project "$project"
 - `--home` 可指向配套的独立 `project-translation` 调度工作区副本。两处书稿、底本的原始字节摘要须相同。省略时 `work_copy_supplied=false`，空的 `orders` 只说明没有检查 0.5 工作单。旧单无需补字段、重新入队或重新安装包。
 - 对[正式单批](../packages/project-translation/README.md#正式单批与交付)的静止副本，用 `--project "$work/base" --home "$work"` 核对开批时的底稿与历次工作单。另用 `--project "$work"` 读取交付后生成的断点。前者的项目进度属于基线，后者属于合入后的新稿。不要把新书稿与开批时的输入按同版比较。
 - 显式选用 1.5.0 [连续译校](../packages/project-translation/README.md#跨页与跨章选批)时，在静止副本用 `volume --root "$root" --pin "$pin" next` 查看已登记位置和当前事件。该卷的增量断点单独核对，不作为上述三线快照输入。建议摘要不授予建单、跨章、审批或恢复权限。
-- 查看合成数据用[隔离复核](development.md#复核翻译项目只读预览)。验证器准备模拟任务。上述两个产品入口只返回 JSON，不注册扩展、不连接宿主、不登记运行记录、不建单、不执行回执中的动作。
+- 1.6.0 [整卷项目](../packages/project-translation/README.md#整卷翻译与结案)另用 `book --root "$root" --pin "$pin" next` 查看正式进度。此处 `pin` 取结案契约摘要。两条独立线按各自范围核对，均齐备后用 `inspect` 查缺件、批准和结案。保留静止卷根、安装和原绑定，不能给旧卷补一个契约来追认完成。
+- 查看合成数据用[隔离复核](development.md#复核翻译项目只读预览)。验证器准备模拟任务。`preview` 的模块和兼容脚本入口只返回 JSON，不注册扩展、不连接宿主、不登记运行记录、不建单、不执行回执中的动作。
 
 ### 断点与证据
 

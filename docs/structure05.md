@@ -42,10 +42,16 @@ Automation 0.5 延续 **Python、SQLite 和模块化单体**。本页记录实�
 
 ### 跨章接续与回读
 
-- [操作入口](../jobs/edition/volume.py)只在显式的 `volume` 命令下按卷摘要绑定独立扩展。新包在[草稿组装](../packages/project-translation/volume_draft.py)时核对 1.4.0 的完整摘要，保留原审核、领取、提交与唯一合入机制。旧定义、协议、运行时兼容表和安装默认值不变。
+- [操作入口](../jobs/edition/volume.py)在 `volume` 命令下按卷摘要绑定独立扩展。新包在[草稿组装](../packages/project-translation/volume_draft.py)时核对 1.4.0 的完整摘要，保留原审核、领取、提交与唯一合入机制。旧定义、协议、运行时兼容表和安装默认值不变。
 - [原文模块](../packages/project-translation/volume_source.py)按章、段和页片还原语义单元。[接续核验](../packages/project-translation/volume_chain.py)从首批按序核对工作单、停止库、调度库、原决定和文件，重建已交付前缀。下一批绑定此前全部登记和章界复核的摘要。与 1.4.0 的单批断点分别读取。
 - [卷适配器](../packages/project-translation/volume_plugin.py)为每批建立独立工作区。继承原异步领取路径。审校时将当前章放在临时底稿的第一项。[交付模块](../packages/project-translation/volume_delivery.py)按原目录恢复顺序，写入并验证累计书稿。[增量模板](../packages/project-translation/volume_template.py)只输出有译文的章，保留章内段号与行内注，章节表另给全卷累计位置。
 - 各批使用原有 SQLite 事务。跨批登记不属于同一事务。卷根预留文件和事件回执用于查出工作区丢失、调度库回退或不完整发布。缺证时保留现场。仅验证同一操作者逐次重开。见[跨页与跨章选批](../packages/project-translation/README.md#跨页与跨章选批)。
+
+### 整卷结案与分线证据
+
+- `book` 经同一操作入口绑定[整卷包](../packages/project-translation/final_draft.py)。生成时核对 1.5.0 摘要。[整卷适配器](../packages/project-translation/final_plugin.py)复用逐批接续，在新根固定结案契约、规则版本和角色。后批语境另核术语依据及获批修订，沿用原预算。
+- [正式链复核](../packages/project-translation/final_evidence.py)按原文顺序重查工作单、退修决定、候选、交付、章界与覆盖。[分线记录](../packages/project-translation/final_tracks.py)按独立范围校验辅助稿、分章和页码索引，以及核校报告中的原文与译文证据。两者均不能修改正式稿。
+- [整卷交付](../packages/project-translation/final_archive.py)逐项回读 [DOCX](../packages/project-translation/final_docx.py)、[PDF](../packages/project-translation/final_pdf.py)、[EPUB 3](../packages/project-translation/final_epub.py) 和交接。成品与三线依据共同确定批准目标。归档后逐件比对，最后写结案回执。回执只记录当时结果，重开时仍要检查原库、原件与授权。
 
 ## 调度查询的事务边界
 

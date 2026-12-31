@@ -41,10 +41,10 @@ def main(argv: list[str] | None = None):
 
 
 def _dispatch(args):
-    if args[:1] == ["volume"]:
+    if args[:1] in (["volume"], ["book"]):
         from jobs.edition.volume import main as volume
 
-        return volume(args[1:])
+        return volume(args[1:], book=args[0] == "book")
     if args[:1] == ["formal"]:
         from jobs.edition.formal import main as formal
 

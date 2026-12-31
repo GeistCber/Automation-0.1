@@ -11,6 +11,7 @@
 | 命令行参数、退出码、JSON 输出 | [参数校验](../automation/arguments.py) → [路由](../automation/cli.py) → [命令实现](../automation/commands.py) | `test_cli_contract` |
 | 翻译项目只读预览 | [项目证据](../jobs/edition/preview.py)、[工作单](../jobs/edition/preview_orders.py)及[读取边界](../jobs/edition/preview_files.py) | [专项测试](../verification/test_project_preview05.py)、[隔离复核](../verification/preview_project05.py) |
 | 正式单批译校与交付 | [新流程与角色](../packages/project-translation/README.md#正式单批与交付)、[文件与事务](structure05.md#正式单批的写入边界) | [专项测试](../verification/test_formal_batch05.py)、[中断复核](../verification/formal_batch05.py) |
+| 整卷覆盖与分线结案 | [交付与归档](structure05.md#整卷结案与分线证据)、[操作契约](../packages/project-translation/README.md#整卷翻译与结案) | [整卷演练](../verification/book05.py)、[缺证与兼容测试](../verification/test_book05.py)、[格式复核](#复核整卷结案) |
 | 盘点、差额和本地执行者 | [盘点适配器](../jobs/inventory/adapter.py)和[隔离进程](../jobs/inventory/worker.py) | `test_business05` |
 | 版次、译校和副本合入 | [译校目录](../jobs/edition)内的材料解析、快照校验、对照及合入。旧核校任务使用[双语核校规则](../jobs/translation.py) | `test_edition05`、`test_edition_isolation`、`test_edition_restart05` |
 | 已有动作的流程组合与定义检查 | [业务注册表](../jobs/registry.py)、[定义样例](../extensions/business05)、[定义校验](../pull05/plan.py) | `test_plan05` |
@@ -104,6 +105,22 @@ python -B -S -X utf8 -m unittest -v verification.test_volume_source05 verificati
 4. 用独立阅读器打开各批实际 DOCX 和 PDF，逐行比对卷名、作者、章名、章内编号、译文和行内注。核对 `chapters.tsv` 的全卷累计首末位置及章摘要、`compile.json` 的每项文件摘要，再查交接和下一原文锚。卷末须为 `action=end`、`project_complete=false`，没有第四批。
 
 程序回退点为 `9e6342f`。保留完整卷根、整套原安装、绑定与批目录。1.5.0 的在途任务只能在相匹配的静止副本上核对。旧版只接原有旧单，不能用 1.4.0 重发该卷。退回默认版不改变已选批次的许可。
+
+### 复核整卷结案
+
+先准备不带任何业务资料的独立安装。逐条串行运行，等待前一项退出。演练用虚构文字和模拟角色，`--keep` 输出本机临时卷根。不要在留存卷根上做破坏性测试。
+
+```powershell
+python -B -S -X utf8 -m unittest -v verification.test_final_docx05 verification.test_final_pdf05 verification.test_final_epub05 verification.test_book05
+python -B -S -X utf8 -m verification.book05 --keep
+```
+
+1. 从 `project.json` 的原页和 `charter.json` 的分线范围出发，按[连续译校核对步骤](#复核连续译校)逐批核对三组增量成品、登记、批台账及四张工作单。首批退修稿保留原核验与停止决定。第二、三批的 `context.json` 应引用获批修订与术语依据。对照 `final/index.json` 中五段的首末锚、来源、译文、批序和回执。两章各有一处注一。
+2. 在 `auxiliary/` 按章和页查回第 1–4 段，对照三份辅助稿及总索引。另查 `collation/report.json` 第 2–5 段的引文、概念、异文和所据译稿。核对各自规则、疑点、停点与回执。比较操作前后批目录中的文件摘要、标识和修改时间。
+3. 独立解析 `final/book.docx` 的段落、书签和超链接，检查 PDF 页面、目录、注释矩形与落点并渲染。解开 EPUB 3，按容器、包清单、阅读顺序与导航查 XHTML。逐段核正文，逐章实查注号和书目从正文到目标及返回的两条路径，不能只数链接。DOCX 用文末注释区和内部书签，PDF 用页下注，EPUB 用语义脚注。
+4. 核对 `trace.json`、`final/compile.json`、`handover.json`、`approval.json` 与 `close.json`。按 `archive.zip` 内的 `manifest.json` 逐件回查原件，数据库另留。编译中断后只补 EPUB 和两个记录，归档后中断只补结案回执。既有成品和归档不得重写。已结案样本的缺证或错版副本仍须拒绝。
+
+运行包与测试入口只依赖标准库。独立复核可在验证环境另用 python-docx、PyMuPDF 和 ZIP/XML 读取器。程序回退点为 `8b67cdb`。保留完整 1.6.0 安装、契约、冻结绑定与原路径下的卷根，旧程序只处理旧任务。不可降级新任务、借旧包重发或将旧卷追认为已结案。
 
 ## 验收记录
 

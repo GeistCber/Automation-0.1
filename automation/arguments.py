@@ -12,7 +12,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     """Validate options before opening a database or contacting a host."""
     parser = argparse.ArgumentParser(
         description="Automation 0.5 · 默认在临时目录演示离线事件处理。",
-        epilog="子命令分组：preview、formal、volume、bridge、worker、relay、plan、scheduler、transfer、exercise",
+        epilog=(
+            "子命令分组：preview、formal、volume、book、bridge、worker、relay、"
+            "plan、scheduler、transfer、exercise"
+        ),
     )
     parser.add_argument(
         "op",
