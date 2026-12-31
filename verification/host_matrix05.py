@@ -66,13 +66,13 @@ def prior(home, n):
         return m
 
 
-def permit(home, row, old):
+def permit(home, row, old, business=NAME):
     from automation import rules
     from pull05 import plan, skills
 
     event = row["event"]
     preview = rules.main(
-        ["skill-permit", "--home", str(home), "--event", event, "--business", NAME]
+        ["skill-permit", "--home", str(home), "--event", event, "--business", business]
     )
     grant = preview["grant"]
     path = lab.ROOT / "extensions" / ".local05" / f"skill-{event}.json"
@@ -102,7 +102,7 @@ def permit(home, row, old):
     return digest(grant)
 
 
-def observe(b, n):
+def observe(b, n, filename="simulated-load.json"):
     from pull05 import bridge, skills
 
     m = b.meta()
@@ -119,7 +119,7 @@ def observe(b, n):
                 skill_observer=lambda *_: skills.HostLoad(stale, encode(stale).encode()),
             )
     require(b.meta()["phase"] == "submitted", "无凭据不得进入复核")
-    path = b.home / "simulated-load.json"
+    path = b.home / filename
     reuse05.save(path, dict(m["skill"], turn=turn, load="loaded"))
 
     def read(host, thread, actual):
@@ -276,7 +276,7 @@ def recover(home, n, event, preview):
     return dict(preview, load=record)
 
 
-def action(root, home, p, host, transcript):
+def action(root, home, p, host, transcript, *, receive=False):
     from jobs.edition import volume
     from pull05.broker import Broker
 
@@ -297,7 +297,9 @@ def action(root, home, p, host, transcript):
         packet = dict(packet, sequence=n)
     raw = io.TextIOWrapper(io.BytesIO(encode(packet).encode()))
     with patch.object(sys, "stdin", raw):
-        result = op.main(["--root", str(root), "--pin", p["pin"], stage])
+        result = op.main(
+            ["--root", str(root), "--pin", p["pin"], stage] + (["--receive"] if receive else [])
+        )
     if stage == "prepare" and not transcript.exists():
         transcript.parent.mkdir(parents=True, exist_ok=True)
         append(
@@ -309,7 +311,7 @@ def action(root, home, p, host, transcript):
     return result
 
 
-def worker():
+def worker(execute=action):
     from automation.plugins import registered
     from pull05 import bridge
 
@@ -343,7 +345,7 @@ def worker():
         patch.object(sim, "TURN", str(uuid4())),
     ):
         try:
-            result = action(root, home, p, host, codex if host == "codex" else ag)
+            result = execute(root, home, p, host, codex if host == "codex" else ag)
         except ValueError as exc:
             if not p["denial"] or p["denial"] not in str(exc):
                 raise
@@ -353,12 +355,15 @@ def worker():
 
 
 class Trial(reuse05.Project):
+    draft = "route_draft"
+    worker_code = "from verification.host_matrix05 import worker;worker()"
+
     def __init__(self, parent, label):
         self.label = label
         self.root = parent / ("project05-" + label)
         self.root.mkdir()
         self.site = lab.Lab(self.root)
-        build = import_module("packages.project-translation.route_draft")
+        build = import_module("packages.project-translation." + self.draft)
         operator = "route_operator.py"
         lab.exclusive(
             self.site.code / "packages" / lab.NAME / operator,
@@ -373,7 +378,7 @@ class Trial(reuse05.Project):
         entry = self.site.rules("install", "--source", str(folder), "--expected", pin)
         require(entry["default"] is None, "不得自动激活新包")
         chosen = self.site.rules(
-            "select", "--business", NAME, "--version", build.VERSION, "--expected", pin
+            "select", "--business", build.NAME, "--version", build.VERSION, "--expected", pin
         )
         require(chosen["default"] == build.VERSION and chosen["digest"] == pin, "选择不符")
         self.project, self.charter, self.route = inputs(label, pin)
@@ -390,7 +395,7 @@ class Trial(reuse05.Project):
 
     def step(self, stage, n=1, *, denial="", pin=None, exit_code=0, **packet):
         return self.site._process(
-            "from verification.host_matrix05 import worker;worker()",
+            self.worker_code,
             [],
             dict(
                 name=self.label,

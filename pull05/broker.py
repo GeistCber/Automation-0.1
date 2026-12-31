@@ -23,6 +23,9 @@ from pull05.delivery import UUID
 from pull05.plan import sequence_pin
 
 
+_RESERVED = object()
+
+
 def policy() -> dict:
     """Reject policy changes that would allow a different delivery or approval model."""
     rules = load(ROOT.parent / "native05.json")
@@ -539,6 +542,9 @@ class Broker:
             "business": self.business,
             **({"skill": m.get("skill_receipt", m["skill"])} if "skill" in m else {}),
             **({"correction": m["correction"]} if "correction" in m else {}),
+            **(
+                {"submission_pending": m["submission_pending"]} if "submission_pending" in m else {}
+            ),
             "events": [r[0] for r in self.sql.execute("SELECT kind FROM delivery ORDER BY seq")],
         }
 
@@ -612,6 +618,7 @@ class Broker:
 
     def _check_resume(self, m: dict, text: str) -> None:
         """A manual pause can precede the first reconciliation after a lost response."""
+        require("submission_pending" not in m, "提交中断且领取已撤销，保留原单待对账")
         link = m.get("native_link", {})
         if link.get("unknown"):
             require(text.strip(), "原生执行结果未知，须先对账并说明恢复依据")
@@ -710,6 +717,7 @@ class Broker:
                             correction.revise(m, self.rt.state()["facts"]["request"], text)
                     self.check_budget(m)
             elif op == "correct":
+                require("submission_pending" not in m, "须先核清原提交")
                 require(
                     m["phase"] in ("claimed", "confirmed") and 0 < len(text) <= 180, "纠正不可用"
                 )
@@ -869,6 +877,14 @@ class Broker:
     def handle(
         self, name: str, args: dict, host: str, thread: str, *, worker_mode: str | None = None
     ) -> dict:
+        result = self._handle(name, args, host, thread, worker_mode)
+        if result is _RESERVED:
+            # The intent is now durable. Re-enter every gate before writing any bytes.
+            result = self._handle(name, args, host, thread, worker_mode)
+            require(result is not _RESERVED, "提交预约丢失，须先对账")
+        return result
+
+    def _handle(self, name, args, host, thread, worker_mode):
         """Route a command from the bound session, committing its state and evidence together.
 
         Claiming requires two transactions. Persist the reservation before the runtime
@@ -1127,6 +1143,10 @@ class Broker:
         require(not self.read_only(binding), "停止实验禁止提交候选")
         answer = args["answer"]
         if binding["phase"] in ("submitted", "checking", "review", "closed"):
+            if "submission_receipt" in binding:
+                require(digest(answer) == binding["submission_receipt"]["wire"], "冲突结果")
+                answer = binding["answer"]
+                self.validate(answer, binding)
             require(digest(answer) == binding["candidate"], "冲突结果")
             return {"status": "duplicate", "candidate": binding["candidate"]}
 
@@ -1138,6 +1158,26 @@ class Broker:
         request = self.rt.state()["facts"]["request"]
         if "skill" in request:
             skills.authorize(self.seed, binding, request["skill"])
+        receiver = getattr(self.adapter, "receive_submission", None)
+        if receiver is not None:
+            require(self.seed.get("definition05", {}).get("native") is True, "正文接收须绑定原会话")
+            self.check_material()
+            self.adapter.check_ack(self.seed["fixed"]["handoff"], binding["ack"])
+            work = correction.check(binding, request)
+            if "skill" in request:
+                skills.check_confirmation(self.seed, binding, request, work)
+            correction.for_validation(binding, request, answer, self.seed["fixed"]["source"])
+            receipt, normalized = receiver(self, binding, answer, work)
+            require(receipt["wire"] == digest(answer), "提交摘要不符")
+            if "submission_pending" not in binding:
+                require(normalized is None, "须先预约提交")
+                binding["submission_pending"] = receipt
+                self.log("submission_reserved", **receipt)
+                return _RESERVED
+            require(binding.pop("submission_pending") == receipt, "原提交记录不符")
+            binding["submission_receipt"] = receipt
+            answer = normalized
+            require(len(encode(answer).encode()) <= self.rules["max_response_bytes"], "回执超限")
         self.validate(answer, binding)
         binding.update(phase="submitted", candidate=digest(answer), answer=answer)
         self.log(

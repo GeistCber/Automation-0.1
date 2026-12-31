@@ -85,6 +85,12 @@ HANDOFF_RECOVERY = {
 }
 
 
+# Only the explicitly selected body-receiving adapter supplies the submit hook.
+CONTROLLED_SUBMIT = {
+    "pull05/broker.py": "e077a7f6980d48e631bfd2b40ec6e211b6dec81651a6800f0b58a29da2973c1f",
+}
+
+
 def installed_code(code):
     if digest(code) == ORIGINAL_CODE:
         return {
@@ -97,5 +103,6 @@ def installed_code(code):
             **CRASH_RECOVERY,
             **HOST_HANDOFF,
             **HANDOFF_RECOVERY,
+            **CONTROLLED_SUBMIT,
         }
     return code

@@ -27,7 +27,7 @@ class ReuseTests(unittest.TestCase):
             temp = TemporaryDirectory(prefix="project05-")
             cls.addClassCleanup(temp.cleanup)
             cls.root = Path(temp.name)
-        reuse05.cycle(cls.root)
+        reuse05.cycle(cls.root, compatibility="controlled-submit")
         cls.log = load(cls.root / "trace.json")
         cls.traces = {key: load(cls.root / key / "trace.json") for key in CASES}
 
@@ -36,6 +36,9 @@ class ReuseTests(unittest.TestCase):
         scheme = self.log["scheme"]
         self.assertEqual(scheme, installation["scheme"])
         self.assertEqual(scheme["baseline"], BASELINE)
+        self.assertEqual(scheme["compatibility"], "controlled-submit")
+        self.assertEqual(scheme["original_program"], reuse05.PROGRAM)
+        self.assertNotEqual(scheme["program"], reuse05.PROGRAM)
         self.assertEqual(scheme["release"], RELEASE)
         self.assertEqual(scheme["program"], digest(installation["program_files"]))
         self.assertEqual(reuse05.stamps(self.root / "code"), installation["stamps"])

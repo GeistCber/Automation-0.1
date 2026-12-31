@@ -46,7 +46,7 @@ def stamps(root):
     return result
 
 
-def install(root):
+def install(root, *, compatibility=None):
     site = lab.Lab(root)
     build = import_module("packages.project-translation.final_draft")
     package = root / build.VERSION
@@ -87,7 +87,25 @@ def install(root):
         for k in files
         if not k.startswith(("verification/", "extensions/.local05/"))
     }
-    require(digest(core) == PROGRAM, "与 b96e195 冻结程序不符，不能计为纯配置复用")
+    if compatibility is None:
+        require(digest(core) == PROGRAM, "与 b96e195 冻结程序不符，不能计为纯配置复用")
+    else:
+        require(compatibility == "controlled-submit", "未知兼容演练")
+        original = {
+            "pull05/broker.py": "4c98a9f8b19038eb31c3dff92cfd9027719eec4cf471be77776cc079e4472899",
+            "pull05/runtime_compat.py": (
+                "b4aea8757cec9ebf645fa0fa38e0ece3dc24e8d7c7f4532cf8e759006121b808"
+            ),
+        }
+        require(
+            [core[k] for k in original]
+            == [
+                "e077a7f6980d48e631bfd2b40ec6e211b6dec81651a6800f0b58a29da2973c1f",
+                "9645e79869b1dd0d66d8303e366bd9e54d3e11ebb0c6012f32cf831cf7728e41",
+            ]
+            and digest(core | original) == PROGRAM,
+            "兼容演练仅允许已固定的收件实现与兼容表两处变化",
+        )
     scheme = dict(
         baseline=BASELINE,
         business=book05.NAME,
@@ -98,6 +116,8 @@ def install(root):
         prompt=digest(manifest["prompt"]),
         program=digest(core),
     )
+    if compatibility:
+        scheme.update(compatibility=compatibility, original_program=PROGRAM)
     save(root / "installation.json", dict(scheme=scheme, program_files=core, stamps=files))
     return site, scheme, files
 
@@ -449,9 +469,9 @@ def switch(project, other):
     )
 
 
-def cycle(root):
+def cycle(root, *, compatibility=None):
     require(not any((root / name).exists() for name in CASES), "仅限全新副本")
-    site, scheme, installation = install(root)
+    site, scheme, installation = install(root, compatibility=compatibility)
     checks = {}
 
     def checkpoint(label, *projects):

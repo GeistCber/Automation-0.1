@@ -12,6 +12,7 @@
 | [跨页与跨章选批](#跨页与跨章选批) | `project-translation-volume` 1.5.0 根据已交付的前缀选取整段和所属注释，逐批回读多章校样，章界须另有复核决定。 | 手动触发，合成会话和预制译稿。无真实审批、无人值守派发或整卷结案证据。 |
 | [整卷翻译与结案](#整卷翻译与结案) | `project-translation-book` 1.6.0 自首批冻结整卷方案。正式稿、辅助稿、核校报告分别验证，再回读 DOCX、PDF、EPUB 3，模拟批准后本地归档。 | 合成材料与受控模板。未验证真实人工判断、外部出版、任意编辑器另存或电子书设备。 |
 | [整卷指定路线](#整卷指定路线) | `project-translation-route` 1.7.0 冻结每批的宿主与会话，交付、章界和交接核对后才可接续，按整卷流程归档路线。 | 仅在同一设备的合成副本串行验证。四类触发和原窗控制另设样本。实际会话身份、模型、加载、审批和换端未验。 |
+| [受控候选交接](#受控候选交接) | 新根单独选用 `project-translation-receive` 1.8.0。运行时按本轮许可收正文，复用原审校及交付链。 | 两条离线换端样本。执行端无文件写权。真实授权、环境隔离和可信加载仍须核定。 |
 | [历史成品对照](../../docs/chapter05.md) | 已有译稿的队列收存和镜像交付分别复演。 | 不能将两段记录拼为本包的正式端到端交付或整卷结案。 |
 
 [三线配置](../../config/translation/translation.json)列有定位、检查辅助覆盖、对齐或补译、校验、合入预览、写入、编译、回读、更新交接和结案。整卷包分别核验指定范围的辅助稿和深度核校结果，保留各自回执。段数、页标、XML、脚注和疑点检查不能替代语义、逻辑、术语与漏译审校。
@@ -198,6 +199,15 @@ python -m automation rules select --business project-translation --version 1.0.0
 使用 `python -B -S -X utf8 -m packages.project-translation.route_operator --root "$root" --pin "$routePin" <操作>`。此处传路线摘要。除 `next`、`inspect` 外，标准输入给一个 UTF-8 JSON 对象。沿用[批次字段与操作顺序](#操作端与接续)和[整卷操作](#三线记录与整卷操作)。`next` 给出包含 `destination`、`transfer` 和路线摘要的建议。首批无前驱。之后核对原批次、宿主、事件、已交付段数、批准书稿、合入与成品摘要。每批单独授权 `prepare` 与 `enqueue`，每次回复只处理原工作单。缺少接收证据、前批封存或章界决定时停止。
 
 选用 Skill 时按[可选授权流程](#可选-skill-调度)对本事件、本机、计划和指定会话重绑，`--business` 使用新业务标识。上批的授权文件和令牌不可转用。宿主须有独立的当轮加载读取器，缺证只能收存，不能凭手填 JSON 进入核验。整卷归档根含 `route.json`，不含运行令牌。重开时先保留原目录和工作单查 `next`，见[实测前提与停止条件](../../docs/P6宿主验证.md)。
+
+## 受控候选交接
+
+1.7.0 的 `submit` 只收既有附件的回执，原演练由测试侧准备固定稿。需要交正文时，在新根按[整卷指定路线](#整卷指定路线)另用 `python -B -S -X utf8 -m packages.project-translation.receive_draft --dest "$draft"` 建草稿。可选 Skill 参数同上。人工核包后登记、显式选择 `project-translation-receive` 1.8.0，用该摘要生成全新的项目、契约及路线。每次操作都给 `route_operator` 加 `--receive`。原默认入口、各旧单和后继沿用原协议。两包不能混选，提示词和第 5 版流程保持原样。
+
+1. 接收端按原协议领取和确认。操作端用 `python -B -S -X utf8 -m packages.project-translation.route_operator --receive --root "$root" --pin "$routePin" permit`，从标准输入传仅含整数 `sequence` 和原 `event` 的对象。只读预览返回 `path` 和关闭的 `grant`，不会签发许可。按授权独立比对工作区、包、定义、会话、调度尝试、领取代次、本轮、指令、确认、材料、范围和预算。仅获本事件接收授权的操作方可把 `grant` 的 `enabled` 改为布尔真，以规范 UTF-8 JSON 单独保存在本机安装的 `extensions/.local05/candidate-<事件>.json`。按 `kernel03.graph.encode` 编码，无额外换行。许可目录和工作单仅供受信进程管理，不能交给执行端。纠正后撤旧许可，重新确认、核对、授权。Skill 许可和独立加载证明另核。
+2. 执行端只走原 `agent` 或 MCP 的 `submit`。参数为原 `event`、本次 `token` 和 `answer`。纠正后用重新确认所得 `submit_token` 作提交令牌。`answer` 只给最新 `work` 中的 `attempt`、`batch.id` 的值（键为 `batch`）、`manifest` 和单元素数组 `rows`。元素只含 `paragraphs`、`notes`、`issues` 三个字符串数组。逐段对应 `selection`，保留注释及归属，至少一条校记。不得传路径、附件回执、批准或合入指令。正文连同外层字段一起计入响应预算，另核候选字节上限。超限停止，不拆段、不自行续批。
+3. Broker 先核身份、材料和授权，持久记录 `submission_reserved` 摘要，再经同一入口重核。运行时仅在本单私有目录发布指定 `candidate-N.json`，回读并转换为旧附件契约。收到 `stored` 后停止交稿。核验、退修、审校、用户决定、写入和交付仍按原角色分开执行。收存不证明加载或批准。
+4. 中断先查 `next`、原单状态和 `submission_pending`。仅在确认原轮仍有效、全部许可未撤且原稿一致时，允许原单重试相同正文。已有预约只认原摘要，已收存的相同请求在有效期内返回 `duplicate`。无预约而文件已存在、正文不同、记录缺损、权限或轮次失效时保留现场，禁止换稿、覆盖、重发和推断成功。预约期间暂停会撤销领取，须人工核清，不可用恢复或纠正绕过。完整保留工作单和日志，卷末归档本身不能还原授权。
 
 ## 修改提示词与沿用旧单
 

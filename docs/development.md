@@ -127,6 +127,8 @@ python -B -S -X utf8 -m verification.book05 --keep
 
 在新建的离线安装副本中运行以下命令。六项核对共用一次串行演练。去掉 `--keep` 可在退出后回收本次临时安装。验证器只接收预制材料，不接受外部书库、账号或会话参数。
 
+复核当时的纯配置复用用 `0e1d38a` 的完整副本。当前分支的同名测试显式选用 `controlled-submit` 兼容回归。它分别固定本次 `pull05/broker.py` 和 `pull05/runtime_compat.py` 的字节摘要，核对其余文件与旧程序摘要的完整对应，另存实际程序摘要。默认 `reuse05.install` 仍要求原 P5 完整基线。两次结论分开记录。
+
 ```powershell
 python -B -S -X utf8 -m verification.test_reuse05 --keep -v
 ```
@@ -162,6 +164,23 @@ python -B -S -X utf8 -m verification.host_readback05 --root "$trialRoot" --pin "
 4. `triggers/trace.json` 与每端的 `preflight.json`、`receiver.json` 及调度库说明四类触发和未决状态。`controls/trace.json`、每端的 `confirmed.json`、`submitted.json`、工作单与停止记录说明撤权、重开和保留稿。总回读工具核对这两份汇总的摘要，细项按各自专项测试对照。真实实测准备另见[证据矩阵](P6宿主验证.md#证据矩阵)。
 
 旧版不迁库。回退时停止选用新根，保留新包、绑定、许可、完整现场与历史证据，旧程序按 `0e1d38a` 和原版契约处理旧任务。不得用 1.6.0 打开 1.7.0 订单、抹去路线或重发在途任务。
+
+### 复核受控候选交接
+
+在全新的离线工程副本、空白临时目录和无账号环境串行执行。只用[内置合成材料](../verification/receive05.py)，与 1.7.0 的四路线原件隔离。默认清理，`--keep` 留存新演练。只读复核已有结果时仅用最后一条命令，传原位置的绝对路径与另外取得的总记录摘要。
+
+```powershell
+python -B -S -X utf8 -m unittest -v verification.test_receive05 verification.test_catalog05.CatalogTests.test_builtin_edition_fallback_stays_pinned
+python -B -S -X utf8 -m verification.receive05 --keep
+python -B -S -X utf8 -m verification.receive_readback05 --root "$trialRoot" --pin "$traceDigest"
+```
+
+- `project05-forward/` 和 `project05-reverse/` 各保留独立 `code/`、`1.8.0/` 草稿、`trace.json` 和 `submissions.json`。对照 `entries` 中的事件，在各 `batch-000N/` 查 `native05-<事件>.sqlite3` 的 `binding`、`delivery`，核对 `submission_reserved`、`stored`、核验、决定与唯一合入。另查 `scheduler05.sqlite3`、`inbox05.sqlite3` 及 `stops05.sqlite3`。事件级正文与 Skill 许可位于安装的 `extensions/.local05/`，不能转用或外发。
+- 首批两单分别核对退回的 `candidate-1.json` 和获批的 `candidate-2.json`。原模拟日志在退修后继续追加，按各单留存的前缀长度及摘要核对，并核回末单原轮次。第二批在纠正后换用新许可，`checkpoints` 分别对应预约已提交而文件未写、文件已写而收存事务未提交。对照原事件、摘要、文件标识和写入时间。无权或不明时只核查，不替执行端补交。
+- `controls/trace.json` 对应独立合成负例。核对暂停撤权、错轮和硬链接目标拒绝后无收存。损坏反例只在本次隔离演练中临时移除已结束的退修单预约，再恢复原字节。禁止在留存原件上重复注入。
+- [只读工具](../verification/receive_readback05.py)核对原单、许可、候选、模拟加载与交付，逐项比较 `final/archive.zip` 和卷根文件。它不读取真实会话，也不签发许可。模拟身份、模拟加载和模拟决定不能证明真实端能力。真实测试仍须按[专项清单](P6宿主验证.md#专项授权与停止条件)另行确认。
+
+回退时停选 1.8.0，保留原工作单、许可、扩展和日志。旧任务仅用 `be082d3` 与对应快照在独立副本恢复。禁止降级接管新单、把正文入口移植到旧包或令旧后继继承新权限。
 
 ## 验收记录
 
